@@ -1,0 +1,4 @@
+# 의존성은 버전 고정 (pkg==x.y.z). 추가 시 PR에 명시
+streamlit
+python-dotenv
+pyyaml

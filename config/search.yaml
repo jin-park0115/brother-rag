@@ -1,0 +1,4 @@
+# B / 검색 설정
+top_k: 5
+rrf_k: 60
+reranker: null

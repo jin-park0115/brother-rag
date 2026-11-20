@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+# 데이터: 재배포 조건 확인 전까지 커밋 금지 (폴더 구조만 유지)
+data/raw/*
+data/processed/*
+data/indexes/*
+!data/*/.gitkeep

@@ -1,0 +1,4 @@
+# C / 생성 설정
+llm: null
+temperature: 0
+prompt_version: v1
