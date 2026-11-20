@@ -5,7 +5,7 @@
 ## A → B : 청크 (`data/processed/chunks.jsonl`)
 ```json
 {
-  "document_id": "brother_inkjet",
+  "document_id": "MAN-INKJET-CVT830",
   "chunk_id": "ink_p459_table_paper_001",
   "document_type": "manual",
   "title": "인쇄 용지 사양",
@@ -79,7 +79,7 @@ candidate: `document_id, chunk_id, content, applicable_models, source_pdf_page, 
   "run_id": "run_001", "question_id": "Q001",
   "target_models": ["DCP-T830DW"], "retrieval_mode": "hybrid_rerank",
   "retrieved_chunk_ids": [], "reranked_chunk_ids": [],
-  "cited_sources": [{"document_id": "brother_inkjet", "source_pdf_page": 459, "printed_page": 453, "related_pdf_pages": [460]}],
+  "cited_sources": [{"document_id": "MAN-INKJET-CVT830", "source_pdf_page": 459, "printed_page": 453, "related_pdf_pages": [460]}],
   "answer": "", "status": "answered",
   "latency_ms": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "cost": 0,
   "model_name": "", "prompt_version": "v1", "config_version": "v1", "data_version": "v1",
@@ -99,9 +99,9 @@ candidate: `document_id, chunk_id, content, applicable_models, source_pdf_page, 
 ```json
 {
   "gold_evidence_locations": [
-    {"document_id": "brother_inkjet", "source_pdf_page": 61,  "printed_page": 55,  "section": "용지함 용량",   "table_or_row": "다용도 용지함"},
-    {"document_id": "brother_inkjet", "source_pdf_page": 459, "printed_page": 453, "section": "인쇄 용지 사양", "table_or_row": "다용도 용지함"},
-    {"document_id": "brother_inkjet", "source_pdf_page": 460, "printed_page": 454, "section": "인쇄 용지 사양", "footnote": "3"}
+    {"document_id": "MAN-INKJET-CVT830", "source_pdf_page": 61,  "printed_page": 55,  "section": "용지함 용량",   "table_or_row": "다용도 용지함"},
+    {"document_id": "MAN-INKJET-CVT830", "source_pdf_page": 459, "printed_page": 453, "section": "인쇄 용지 사양", "table_or_row": "다용도 용지함"},
+    {"document_id": "MAN-INKJET-CVT830", "source_pdf_page": 460, "printed_page": 454, "section": "인쇄 용지 사양", "footnote": "3"}
   ],
   "gold_chunk_ids": {
     "structural_v1": ["ink_p459_table_paper_001", "ink_p460_footnote_003"],
@@ -113,8 +113,59 @@ candidate: `document_id, chunk_id, content, applicable_models, source_pdf_page, 
 ```
 후보 문항(Q13~Q50)은 A가 PDF로 정답·근거를 확인한 뒤 `verification_status=verified`로 승격해야 사용.
 
-## 공식 제출 API (대회 서버)
-- `GET /health` → `200` + `{"status":"ok"}`
-- `POST /agent/invoke` → 대회가 정한 JSON 형식 (**정확한 요청/응답 스키마는 대회 안내문 기준으로 여기에 채울 것**)
-- 근거 없는 질문: `evidence: []`, `abstained: true` 로 오류 없이 응답
-- 인증 없이 외부망에서 접속 가능해야 함 (터널 등)
+## 공식 제출 API v1 (Portal 공지 621 기준 — 바뀌면 최신 공지 우선)
+
+**문서 ID는 반드시 공식 값 사용:** `MAN-INKJET-CVT830` (잉크젯 466p) / `MAN-LASER-CVL2508` (레이저 633p)
+
+### `GET /health`
+10초 안에 `200` + `{"status": "ok"}`. LLM 호출 금지.
+
+### `POST /agent/invoke`
+Request (질문 1개당 1번, 순차 호출, 인증 없음):
+```json
+{"question": "MFC-L2805DW의 피크 소비 전력은 얼마입니까?", "request_id": "r-8f3c2a91d7e04b6f"}
+```
+- 모델명은 `question` 문장 안에만 있음 (2개 이상일 수 있음). `request_id`는 로그용, 문항 번호 아님.
+- 다른 필드가 와도 무시. **앞 질문 기억 금지, 외부 웹 검색 금지.**
+
+Response (HTTP 200, JSON, UTF-8, 64KB 이하):
+```json
+{
+  "answer": "MFC-L2805DW의 피크 소비 전력은 약 920 W입니다.",
+  "evidence": [
+    {"document_id": "MAN-LASER-CVL2508", "pdf_page": 622, "title": "소비 전력", "section": null, "url": null}
+  ],
+  "abstained": false,
+  "retrieved_chunk_ids": ["MAN-LASER-CVL2508#p622#01", "MAN-LASER-CVL2508#p621#03"]
+}
+```
+| 필드 | 필수 | 규칙 |
+|---|---|---|
+| `answer` | ✅ | 문자열, 빈 값 금지 |
+| `evidence` | ✅ | 배열, 근거 없으면 `[]`. **앞 5개만 채점** |
+| `evidence[].document_id` | ✅ | 위 공식 문서 ID 문자열 |
+| `evidence[].pdf_page` | | 정수 또는 null. **PDF 파일 기준 1부터** (인쇄 쪽번호 X). 없으면 문서 일치만 인정 |
+| `evidence[].title/section/url` | | 참고용, 채점 X |
+| `abstained` | | 근거 부족으로 거부 시 `true` (기본 false). **답할 수 있는 질문에서 거부하면 오답** |
+| `retrieved_chunk_ids` | | 최대 20개, 1위부터. Hit@5 진단용 (순위 영향 X) |
+
+거부 예시: `{"answer": "제공된 설명서에서 해당 정보를 찾을 수 없습니다.", "evidence": [], "abstained": true}`
+
+**0점 처리되는 형식 오류:** 200 아닌 응답, JSON 아님, answer 누락/빈 값, evidence 누락/배열 아님, document_id 문자열 아님, pdf_page 정수/null 아님, 64KB 초과, 리다이렉트.
+
+latency·토큰·status는 보낼 필요 없음 (Runner가 측정). 추가 필드는 무시됨.
+
+### 시간·재시도
+- 문항당 **60초** (접속·전송·처리·재시도 전부 포함). 초과 시 0점.
+- Runner 재시도: 연결 실패 또는 500/502/503/504일 때만 1번, 같은 60초 안에서.
+
+### 주소
+- 제출값은 경로 없는 base URL: `http://10.2.x.x:8001` (교실 Wi-Fi KANT_16F, 방화벽 인바운드 허용) 또는 `https://...ngrok-free.app` 등.
+- 불가: localhost / 127.0.0.1 / 0.0.0.0 / 외부인데 http / 22·3389·5432·3306 포트.
+- 서버는 `uvicorn app:app --host 0.0.0.0 --port 8001` 처럼 0.0.0.0 바인딩은 OK.
+- Portal [Agent 설정]에 Endpoint 저장 → [사전 테스트] 전 단계 PASS 확인.
+
+### 우리 내부 스키마 → 제출 응답 매핑
+- `candidate.source_pdf_page` → `evidence[].pdf_page` (`printed_page` 쓰면 틀림)
+- `status == "abstained"` 또는 `"unsupported_model"` → `abstained: true` (단, 답 가능한 질문 거부는 오답이므로 신중히)
+- `retrieval_error` / `generation_error`도 HTTP 200 + 유효한 JSON으로 응답 (500 내면 재시도 1번 후 0점)

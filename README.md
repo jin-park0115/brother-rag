@@ -21,6 +21,12 @@ pip install -r requirements.txt
 copy .env.example .env                            # mac/linux: cp
 ```
 
+## 대회 일정 (Portal 공지 621)
+- 공식 제출: **11/23(월)~11/29(일)** 매일 09:00~22:00, 팀당 하루 2회. 리더보드 = **가장 최근 성공 제출** (최고점 아님)
+- **Final: 11/30(월) 09:00까지** Endpoint + main Commit SHA 제출 → 09:30~12:30 평가 (서버 켜두기) → 14:00 발표
+- API 규격·문서 ID: [`docs/interfaces.md`](docs/interfaces.md#공식-제출-api-v1-portal-공지-621-기준--바뀌면-최신-공지-우선)
+- 데이터: `data/raw/MAN-INKJET-CVT830.pdf`, `data/raw/MAN-LASER-CVL2508.pdf` (SHA-256은 [`docs/source_manifest.json`](docs/source_manifest.json))
+
 ## 협업 규칙
 - 인터페이스(청크·검색 반환·status·로그 스키마)는 [`docs/interfaces.md`](docs/interfaces.md) 기준. 바꾸면 셋 다 공유
 - 브랜치: `feature/data-parsing`(A), `feature/hybrid-search`(B), `feature/answer-ui`(C) 등 → PR로만 `main` 반영
