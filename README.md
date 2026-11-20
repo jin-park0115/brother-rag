@@ -27,6 +27,14 @@ copy .env.example .env                            # mac/linux: cp
 - API 규격·문서 ID: [`docs/interfaces.md`](docs/interfaces.md#공식-제출-api-v1-portal-공지-621-기준--바뀌면-최신-공지-우선)
 - 데이터: `data/raw/MAN-INKJET-CVT830.pdf`, `data/raw/MAN-LASER-CVL2508.pdf` (SHA-256은 [`docs/source_manifest.json`](docs/source_manifest.json))
 
+## API 서버 실행 (공식 제출용)
+```bash
+uvicorn server:app --host 0.0.0.0 --port 8001
+python tests/test_api_contract.py   # 규격 v1 형식 검사 → OK
+```
+외부 주소: 교실이면 KANT_16F Wi-Fi IP `http://10.2.x.x:8001` (방화벽 8001 인바운드 허용), 밖이면 https 터널(ngrok / cloudflared). Portal [Agent 설정]에 저장 후 [사전 테스트].
+실제 RAG는 `src/pipeline.py`의 `answer_question()`에 연결.
+
 ## 협업 규칙
 - 인터페이스(청크·검색 반환·status·로그 스키마)는 [`docs/interfaces.md`](docs/interfaces.md) 기준. 바꾸면 셋 다 공유
 - 브랜치: `feature/data-parsing`(A), `feature/hybrid-search`(B), `feature/answer-ui`(C) 등 → PR로만 `main` 반영
