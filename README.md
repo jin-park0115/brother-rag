@@ -7,9 +7,9 @@ PDF 기반 RAG 파이프라인 (파싱 → 청킹 → Vector/BM25/Hybrid 검색 
 ## 역할
 | 담당 | 범위 |
 |---|---|
-| A | `src/parse_pdf.py`, `src/chunking.py`, `config/model_catalog.json`, 평가 문항(A+C) |
-| B | `src/build_index.py`, `vector_search.py`, `bm25_search.py`, `retriever.py`, `reranker.py`, `config/search.yaml`, `reports/retrieval_comparison.csv` |
-| C | `app.py`, `src/generate.py`, `src/pipeline.py`, `config/generation.yaml`, `evaluation/run_eval.py`, `reports/llm_comparison.csv`, README |
+| A (김예주 @kyeju) | `src/parse_pdf.py`, `src/chunking.py`, `config/model_catalog.json`, 평가 문항(A+C) |
+| B (정다라 @darajeong) | `src/build_index.py`, `vector_search.py`, `bm25_search.py`, `retriever.py`, `reranker.py`, `config/search.yaml`, `reports/retrieval_comparison.csv` |
+| C (박진 @jin-park0115) | `app.py`, `src/generate.py`, `src/pipeline.py`, `config/generation.yaml`, `evaluation/run_eval.py`, `reports/llm_comparison.csv`, README |
 | 전원 | `reports/error_analysis.csv`, `reports/reproduce_check.md` |
 
 ## 시작하기
