@@ -1,0 +1,1 @@
+provider,model_id,version,dim,index_time_s,query_embed_ms,hit@5,recall@5,mrr,cost_or_local_resource,notes

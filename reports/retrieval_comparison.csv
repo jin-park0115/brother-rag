@@ -1,1 +1,1 @@
-question_id,method,hit@k,mrr,notes
+question_id,mode,top5_chunk_ids,ranks,scores,hit@5,recall@5,mrr,latency_ms,notes

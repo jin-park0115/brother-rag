@@ -1,1 +1,1 @@
-question_id,stage,error_type,owner,notes
+question_id,symptom,stage,error_tag,owner,fix,before,after,notes
