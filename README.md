@@ -1,5 +1,7 @@
 # brother-rag
 
+**팀: 배조 / 주진다 조**
+
 PDF 기반 RAG 파이프라인 (파싱 → 청킹 → Vector/BM25/Hybrid 검색 → Re-ranking → LLM 답변·인용 → 평가).
 
 ## 역할
