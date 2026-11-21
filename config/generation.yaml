@@ -9,7 +9,8 @@ llms:
   openai:
     base_url: null                       # 기본 OpenAI 엔드포인트
     api_key_env: OPENAI_API_KEY
-    model: gpt-4o-mini                   # 실제 사용할 모델 ID로 확인·수정
+    model: gpt-6-luna                    # 팀 키로 쓸 수 있는 생성 모델 (models.list 확인, 11/21)
+    temperature: null                    # 이 모델은 temperature=0 미지원 → 기본값(1)
   ollama:
     base_url: http://localhost:11434/v1  # Ollama의 OpenAI 호환 API (로컬, 무료)
     api_key_env: null

@@ -25,9 +25,9 @@ SYSTEM = """너는 Brother 프린터 설명서 기술지원 담당이다. 아래
 2. 질문의 모델 코드(예: MFC-L2805DW)와 근거의 적용 모델이 정확히 일치하는지 확인한다. 비슷한 다른 모델(예: MFC-L2885DW)의 정보로 대신 답하지 않는다.
 3. 조건을 보존한다: 용지 크기·종류, 수동/자동, 송신/수신, 인쇄/스캔/복사/팩스, 표의 각주와 예외.
 4. 근거끼리 수치가 충돌하면 하나로 단정하지 말고 양쪽을 모두 밝힌다.
-5. "설명서로 확인할 수 없음"과 "지원하지 않음"을 구분한다. 지원 목록에 없다는 근거가 있을 때만 '지원 목록에 없다'고 말한다.
+5. 근거에 '지원 모델' 목록이 있고 질문 모델이 그 목록에 없으면, 목록에 없다는 사실이 답이다. 그 기능 이름과 모델 코드를 넣어 근거를 인용해 답한다(abstained=false). 예: 질문이 'MFC-L2805DW 자동 양면 스캔'이고 근거의 지원 모델이 MFC-L2885DW뿐이면 → "자동 양면 스캔 지원 모델 목록에 MFC-L2805DW는 없습니다". '지원하지 않는다'고 단정하지는 않는다.
 6. 질문이 잘못된 전제(예: 잉크젯 모델의 토너)를 갖고 있으면 그 점을 먼저 짚는다.
-7. 근거로 답할 수 없으면 abstained=true.
+7. abstained=true 는 [근거]에 질문과 관련된 내용이 전혀 없을 때만 쓴다(예: 가격, 재고, 실시간 정보). 관련 근거가 있으면 확인된 범위까지 답하고 인용한다. 답할 수 있는 질문을 거부하면 오답이다.
 
 출력은 JSON 하나만:
 {"answer": "답변", "citations": [답변에 실제로 쓴 근거 번호], "abstained": false}"""
@@ -60,10 +60,14 @@ def _parse(text):
 
 def to_response(parsed, hits):
     """LLM 출력 → 규격 v1. 인용 번호를 실제 hit 의 document_id / source_pdf_page 로 바꾼다."""
-    cited = []
+    cited, seen = [], set()
     for n in parsed.get("citations") or []:
-        if isinstance(n, int) and 1 <= n <= len(hits) and hits[n - 1] not in cited:
-            cited.append(hits[n - 1])
+        if isinstance(n, int) and 1 <= n <= len(hits):
+            h = hits[n - 1]
+            key = (h["document_id"], h.get("source_pdf_page"))  # 같은 페이지는 한 번만 (채점은 앞 5개)
+            if key not in seen:
+                seen.add(key)
+                cited.append(h)
     abstained = bool(parsed.get("abstained")) or not str(parsed.get("answer") or "").strip()
     return {
         "answer": str(parsed.get("answer") or "").strip() or NOT_FOUND,
@@ -85,10 +89,11 @@ def generate(question, hits, llm=None):
         return {**to_response({"abstained": True}, hits), "meta": {**meta, "latency_ms": 0}}
     client, c = _client(llm)
     model = c["model"]
+    temp = c.get("temperature", CFG["temperature"])  # 모델별로 null 이면 기본값 사용 (gpt-6-luna 는 0 불가)
     t0 = time.perf_counter()
     r = client.chat.completions.create(
         model=model,
-        temperature=CFG["temperature"],
+        **({"temperature": temp} if temp is not None else {}),
         response_format={"type": "json_object"},
         messages=[{"role": "system", "content": SYSTEM},
                   {"role": "user", "content": f"[근거]\n{_context(hits)}\n\n[질문]\n{question}{c.get('user_suffix') or ''}"}],
