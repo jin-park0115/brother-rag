@@ -1,0 +1,35 @@
+"""generate 인용 매핑 검사 (LLM 호출 없음). 실행: python tests/test_generate.py
+실제 LLM으로 보려면: python tests/test_generate.py ollama  (또는 openai)
+"""
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.generate import _parse, generate, to_response
+
+HITS = [  # 가짜 검색 결과 (B의 retrieve() 형식). 내용은 노션 Q06 근거 요약
+    {"chunk_id": "MAN-LASER-CVL2508#p625#01", "document_id": "MAN-LASER-CVL2508", "source_pdf_page": 625,
+     "applicable_models": ["MFC-L2805DW", "MFC-L2885DW"], "title": "팩스 사양",
+     "content": "양면 인쇄 수신: 지원 모델 MFC-L2805DW, MFC-L2885DW"},
+    {"chunk_id": "MAN-LASER-CVL2508#p625#02", "document_id": "MAN-LASER-CVL2508", "source_pdf_page": 625,
+     "applicable_models": ["MFC-L2885DW"], "title": "팩스 사양",
+     "content": "ADF 자동 양면 팩스 송신: 지원 모델 MFC-L2885DW"},
+]
+
+# 1) 인용 번호 → 실제 페이지, 범위 밖·중복 번호 무시
+r = to_response({"answer": "a", "citations": [2, 2, 9, "1"], "abstained": False}, HITS)
+assert r["evidence"] == [{"document_id": "MAN-LASER-CVL2508", "pdf_page": 625, "title": "팩스 사양", "section": None, "url": None}]
+assert r["retrieved_chunk_ids"] == ["MAN-LASER-CVL2508#p625#01", "MAN-LASER-CVL2508#p625#02"]
+# 2) 거부면 evidence 비움, 빈 답은 거부로
+assert to_response({"answer": "x", "citations": [1], "abstained": True}, HITS)["evidence"] == []
+assert to_response({"answer": "", "citations": [1]}, HITS)["abstained"] is True
+# 3) qwen3 <think> 제거 + 앞뒤 잡음 속 JSON 파싱
+assert _parse('<think>음..</think>\n결과: {"answer": "b", "citations": [1]}')["answer"] == "b"
+# 4) 근거 없으면 LLM 안 부르고 거부
+assert generate("가격은?", [])["abstained"] is True
+print("OK")
+
+if len(sys.argv) > 1:
+    q = "MFC-L2805DW는 ADF 자동 양면 팩스 송신이 되나요?"
+    print(json.dumps(generate(q, HITS, llm=sys.argv[1]), ensure_ascii=False, indent=2))

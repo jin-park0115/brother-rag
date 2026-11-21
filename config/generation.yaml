@@ -1,4 +1,17 @@
-# C / 생성 설정
-llm: null
+# C / 생성 설정 — LLM 2종을 같은 검색 결과·같은 프롬프트로 비교한다
 temperature: 0
 prompt_version: v1
+max_context_chunks: 5      # LLM에 넣을 검색 청크 수 (Top 3 vs 5 비교 대상)
+timeout_s: 40              # 서버 50초 예산 안에서 LLM 호출 제한
+default_llm: openai
+
+llms:
+  openai:
+    base_url: null                       # 기본 OpenAI 엔드포인트
+    api_key_env: OPENAI_API_KEY
+    model: gpt-4o-mini                   # 실제 사용할 모델 ID로 확인·수정
+  ollama:
+    base_url: http://localhost:11434/v1  # Ollama의 OpenAI 호환 API (로컬, 무료)
+    api_key_env: null
+    model: qwen3:8b
+    user_suffix: " /no_think"           # qwen3 사고 모드 끄기 (켜면 60초 넘음)
