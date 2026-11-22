@@ -2,3 +2,7 @@
 streamlit
 python-dotenv
 pyyaml
+
+# B / Vector 검색
+chromadb==1.5.9
+openai==3.57.0
