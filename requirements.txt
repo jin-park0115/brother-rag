@@ -7,5 +7,5 @@ openai==3.57.0
 python-dotenv==1.2.4
 PyYAML==6.0.4
 chromadb==1.5.9
-streamlit
+streamlit==1.67.0
 pymupdf==2.1

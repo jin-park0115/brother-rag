@@ -47,3 +47,17 @@ Portal 사전 테스트(Preflight)와 공식 제출 기록. **제출할 때마�
 
 - 정답(✅🟡❌)은 사람이 판정, 근거 페이지 일치는 스크립트 자동 판정
 - gpt-6-luna는 temperature=0 미지원 → **같은 버전도 2회 이상 돌려서 비교**
+
+## Day 1 체크 (노션 C 항목, 11/23)
+
+| 항목 | 상태 | 위치 |
+|---|---|---|
+| 생성 LLM 접근성 | ✅ 공식 `gpt-6-luna` (Ollama qwen3는 로컬 실험만, 공식 평가 금지) | `config/generation.yaml` |
+| `.env` / `.env.example` | ✅ 공식 모델 이름 포함 | `.env.example` |
+| 근거만 쓰는 기본 프롬프트 | ✅ v1.1 (상충·각주 규칙) | `src/generate.py` |
+| Streamlit 질문·근거·답변·페이지·오류 | ✅ | `app.py` (`streamlit run app.py`) |
+| query → retrieve → generate → display | ✅ | `src/pipeline.py`, `app.py` |
+| 실행 로그 JSONL (run_id·status·지연) | ✅ 서버가 `logs/agent_runs.jsonl`에 기록 (Runner가 문항 번호를 안 보내서 `request_id`, 실행 커밋 SHA 함께 기록) | `server.py` |
+| 공개 DEV 10문항 평가 파일 | ⏳ **파일 없음** — 학생 패키지에서 받아야 함. 임시로 노션·공지 11문항 사용 | `evaluation/dev_questions.jsonl` |
+| 공동 검수: 실제 1문항 시연 (다용도 용지함 A4) | ✅ 상충 근거 3곳 모두 제시 (3/3) | Streamlit |
+| 공동 검수: 다른 팀원이 GitHub에서 실행 | ⏳ PR #29 머지 후 | |

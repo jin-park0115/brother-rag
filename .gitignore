@@ -12,3 +12,4 @@ data/indexes/*
 
 # 평가 결과(답변 원문 포함)
 reports/eval_*.jsonl
+logs/

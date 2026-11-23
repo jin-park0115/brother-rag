@@ -7,6 +7,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient
 
 import server
+import tempfile
+
+server.LOG_PATH = Path(tempfile.mkdtemp()) / "runs.jsonl"  # 실제 로그 오염 방지
 
 c = TestClient(server.app)
 

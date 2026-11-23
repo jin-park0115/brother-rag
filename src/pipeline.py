@@ -5,7 +5,7 @@ from itertools import chain, zip_longest
 from src.generate import CFG, generate
 from src.retriever import retrieve
 
-GEN_MODEL = CFG["llms"][CFG["default_llm"]]["model"]
+GEN_MODEL = os.getenv("OPENAI_MODEL", CFG["llms"][CFG["default_llm"]]["model"])
 EMBED_MODEL = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
 NOT_FOUND = "제공된 설명서에서 해당 정보를 확인할 수 없습니다."
 UNSUPPORTED = "질문하신 모델은 이번 지원 대상 10개 모델(잉크젯 DCP-T530DW/T730DW/T830DW/T835DW, MFC-T930DW, 레이저 HL-L2464DW, DCP-L2605DW/L2640DW, MFC-L2805DW/L2885DW)에 포함되지 않아 설명서 근거로 답변할 수 없습니다."
@@ -29,9 +29,12 @@ def answer_question(question: str) -> dict:
     r = retrieve(question, mode="vector", top_k=5)
     hits = interleave(r["candidates"])
     if r["status"] == "unsupported_model":
-        return {"answer": UNSUPPORTED, "evidence": [], "abstained": True, "retrieved_chunk_ids": [], "usage": usage()}
+        return {"answer": UNSUPPORTED, "evidence": [], "abstained": True, "retrieved_chunk_ids": [], "usage": usage(), "status": "unsupported_model"}
     if not hits:
-        return {"answer": NOT_FOUND, "evidence": [], "abstained": True, "retrieved_chunk_ids": [], "usage": usage()}
+        # 검색 시스템 오류와 "근거 없음"을 로그에서 구분 (응답은 둘 다 거부)
+        status = "retrieval_error" if r["status"] == "retrieval_error" else "abstained"
+        return {"answer": NOT_FOUND, "evidence": [], "abstained": True, "retrieved_chunk_ids": [], "usage": usage(), "status": status}
     out = generate(question, hits, llm=CFG["default_llm"])
     out["usage"] = usage(out.pop("meta", None))
+    out["status"] = "abstained" if out["abstained"] else "answered"
     return out

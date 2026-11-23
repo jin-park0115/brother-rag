@@ -1,4 +1,4 @@
-"""C / 공식 제출용 Team Agent API (Portal 공지 621, 규격 v1)
+"""C / 공식 제출용 Team Agent API (Portal 공지 621, 규격 v2)
 
 실행: uvicorn server:app --host 0.0.0.0 --port 8001
 제출 주소는 0.0.0.0 이 아니라 교실 IP(http://10.2.x.x:8001) 또는 https 터널 주소.
@@ -6,7 +6,9 @@
 import asyncio
 import json
 import logging
+import subprocess
 import time
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
@@ -17,6 +19,14 @@ DOC_IDS = {"MAN-INKJET-CVT830", "MAN-LASER-CVL2508"}
 TIME_BUDGET_S = 50  # Runner 제한 60초 - 네트워크/터널 여유
 MAX_BYTES = 60_000  # 규격 64KB 이하
 FALLBACK = "제공된 설명서에서 해당 정보를 찾을 수 없습니다."
+
+ROOT = Path(__file__).resolve().parent
+LOG_PATH = ROOT / "logs/agent_runs.jsonl"  # git에 안 올림
+RUN_ID = time.strftime("run-%Y%m%d-%H%M%S")  # 서버를 띄울 때마다 새 run
+try:  # 공식 제출 SHA와 실제 실행 코드가 같은지 로그로 확인
+    COMMIT = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+except OSError:
+    COMMIT = ""
 
 log = logging.getLogger("agent")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -86,6 +96,28 @@ async def invoke(request: Request):
         raw = {"answer": FALLBACK, "evidence": [], "abstained": True}
         status = type(e).__name__
     out = sanitize(raw if isinstance(raw, dict) else {})
-    log.info("request_id=%s status=%s latency_ms=%d abstained=%s",
-             request_id, status, (time.perf_counter() - t0) * 1000, out["abstained"])
+    latency = int((time.perf_counter() - t0) * 1000)
+    if status == "ok":
+        status = raw.get("status") or ("abstained" if out["abstained"] else "answered")
+    elif status == "TimeoutError":
+        status = "timeout"
+    else:
+        status = f"error:{status}"
+    log.info("request_id=%s status=%s latency_ms=%d abstained=%s", request_id, status, latency, out["abstained"])
+    write_run_log({
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "run_id": RUN_ID, "commit": COMMIT,
+        "request_id": request_id, "question": question, "status": status, "latency_ms": latency,
+        "abstained": out["abstained"], "evidence": [[e["document_id"], e["pdf_page"]] for e in out["evidence"]],
+        "retrieved_chunk_ids": out["retrieved_chunk_ids"][:5], "usage": out["usage"],
+    })
     return out
+
+
+def write_run_log(row):
+    """질문별 실행 기록 (Day 1: question_id·run_id·status·지연시간). Runner는 문항 번호를 안 보내서 request_id로 남긴다."""
+    try:
+        LOG_PATH.parent.mkdir(exist_ok=True)
+        with LOG_PATH.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass  # 기록 실패가 응답을 막으면 안 됨
