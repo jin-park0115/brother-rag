@@ -1,1 +1,20 @@
-[]
+{
+  "catalog_version": "v1",
+  "target_models": [
+    {"product_code": "DCP-T530DW",  "document_id": "MAN-INKJET-CVT830", "family": "inkjet"},
+    {"product_code": "DCP-T730DW",  "document_id": "MAN-INKJET-CVT830", "family": "inkjet"},
+    {"product_code": "DCP-T830DW",  "document_id": "MAN-INKJET-CVT830", "family": "inkjet"},
+    {"product_code": "DCP-T835DW",  "document_id": "MAN-INKJET-CVT830", "family": "inkjet"},
+    {"product_code": "MFC-T930DW",  "document_id": "MAN-INKJET-CVT830", "family": "inkjet"},
+    {"product_code": "HL-L2464DW",  "document_id": "MAN-LASER-CVL2508", "family": "mono_laser"},
+    {"product_code": "DCP-L2605DW", "document_id": "MAN-LASER-CVL2508", "family": "mono_laser"},
+    {"product_code": "DCP-L2640DW", "document_id": "MAN-LASER-CVL2508", "family": "mono_laser"},
+    {"product_code": "MFC-L2805DW", "document_id": "MAN-LASER-CVL2508", "family": "mono_laser"},
+    {"product_code": "MFC-L2885DW", "document_id": "MAN-LASER-CVL2508", "family": "mono_laser"}
+  ],
+  "out_of_scope_models": {
+    "MAN-INKJET-CVT830": ["DCP-T535DW", "DCP-T536DW", "DCP-T735DW", "MFC-T935DW"],
+    "MAN-LASER-CVL2508": ["HL-L2480DW", "DCP-L2680DW", "MFC-L2800DW", "MFC-L2820DW", "MFC-L2880DW", "MFC-L2880DWXL", "MFC-L2920DW"]
+  },
+  "page_offset": {"MAN-INKJET-CVT830": 6, "MAN-LASER-CVL2508": 7}
+}
