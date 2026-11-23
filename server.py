@@ -11,7 +11,7 @@ import time
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 
-from src.pipeline import answer_question
+from src.pipeline import answer_question, usage as base_usage
 
 DOC_IDS = {"MAN-INKJET-CVT830", "MAN-LASER-CVL2508"}
 TIME_BUDGET_S = 50  # Runner 제한 60초 - 네트워크/터널 여유
@@ -28,8 +28,22 @@ def health():
     return {"status": "ok"}
 
 
+def _usage(u) -> dict:
+    """규격 v2 usage: 공식 모델명 + 실제 API 토큰. total = input + output."""
+    out = base_usage()  # 0 토큰 + 공식 모델명
+    if isinstance(u, dict):
+        for k in ("model", "embedding_model"):
+            if isinstance(u.get(k), str) and u[k]:
+                out[k] = u[k]
+        for k in ("input_tokens", "output_tokens"):
+            v = u.get(k)
+            out[k] = v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+    out["total_tokens"] = out["input_tokens"] + out["output_tokens"]
+    return out
+
+
 def sanitize(raw: dict) -> dict:
-    """pipeline 결과를 규격 v1에 맞게 정리. 형식 오류 = 0점이라 여기서 다 막는다."""
+    """pipeline 결과를 규격 v2에 맞게 정리. 형식 오류 = 0점이라 여기서 다 막는다."""
     answer = str(raw.get("answer") or "").strip() or FALLBACK
     evidence = []
     for e in raw.get("evidence") or []:
@@ -49,6 +63,7 @@ def sanitize(raw: dict) -> dict:
         "evidence": evidence[:5],  # 앞 5개만 채점
         "abstained": bool(raw.get("abstained", False)),
         "retrieved_chunk_ids": [str(c) for c in (raw.get("retrieved_chunk_ids") or [])][:20],
+        "usage": _usage(raw.get("usage")),
     }
     while len(json.dumps(out, ensure_ascii=False).encode()) > MAX_BYTES:
         out["answer"] = out["answer"][: len(out["answer"]) // 2]

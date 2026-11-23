@@ -10,8 +10,8 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 ROOT = Path(__file__).resolve().parent.parent
-INDEX_PATH = ROOT / "data/indexes/chroma_sample_v1"
-COLLECTION_NAME = "brother_sample_vector_v1"
+INDEX_PATH = ROOT / os.getenv("CHROMA_INDEX_DIR", "data/indexes/chroma_v1")
+COLLECTION_NAME = os.getenv("CHROMA_COLLECTION", "brother_vector_v1")
 
 MODEL_PATTERN = re.compile(
     r"(?<![A-Z0-9])"
@@ -31,7 +31,8 @@ def remove_model_codes(question):
 
 def vector_search(question, target_models, top_k=5):
     """지정된 모델에 적용되는 청크만 검색한다."""
-    if not target_models:
+    # target_models=None → 모델명 없는 질문: 모델 필터 없이 전체 검색
+    if target_models is not None and not target_models:
         return []
 
     search_query = remove_model_codes(question)
@@ -84,7 +85,7 @@ def vector_search(question, target_models, top_k=5):
         )
 
         # 해당 모델에 적용되지 않는 근거는 제외
-        if not any(
+        if target_models is not None and not any(
             target in applicable
             for target in target_models
         ):

@@ -68,11 +68,13 @@ class TestRetrieval(unittest.TestCase):
 
     @patch("src.retriever.vector_search")
     def test_missing_model(self, mock_search):
+        mock_search.return_value = [{"chunk_id": "common-01", "rank": 1}]
         result = retrieve("피크 소비 전력은?")
 
-        self.assertEqual(result["status"], "abstained")
+        # 모델명 없음 → 거부하지 않고 모델 필터 없이 검색
+        self.assertEqual(result["status"], "retrieved")
         self.assertEqual(result["reason"], "missing_model")
-        mock_search.assert_not_called()
+        self.assertIsNone(mock_search.call_args.kwargs["target_models"])
 
     @patch("src.retriever.vector_search")
     def test_model_mismatch(self, mock_search):

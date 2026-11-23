@@ -36,6 +36,18 @@ def retrieve(query, target_models=None, mode="vector", top_k=5):
     routing = extract_models(query)
     routing_status = routing["routing_status"]
 
+    # 모델명 없는 질문은 거부하지 않고 모델 필터 없이 검색 (공통 절차 질문이 많음)
+    if routing_status == "missing_model":
+        try:
+            result["candidates"] = vector_search(question=query, target_models=None, top_k=top_k)
+        except Exception as exc:
+            result["status"] = "retrieval_error"
+            result["reason"] = type(exc).__name__
+            return result
+        result["status"] = "retrieved" if result["candidates"] else "abstained"
+        result["reason"] = "missing_model"
+        return result
+
     if routing_status != "resolved":
         result["status"] = (
             "unsupported_model"

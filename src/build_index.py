@@ -10,8 +10,8 @@ from openai import OpenAI
 
 ROOT = Path(__file__).resolve().parent.parent
 CHUNKS_PATH = ROOT / "data/processed/chunks.jsonl"
-INDEX_PATH = ROOT / "data/indexes/chroma_sample_v1"
-COLLECTION_NAME = "brother_sample_vector_v1"
+INDEX_PATH = ROOT / os.getenv("CHROMA_INDEX_DIR", "data/indexes/chroma_v1")
+COLLECTION_NAME = os.getenv("CHROMA_COLLECTION", "brother_vector_v1")
 
 load_dotenv(ROOT / ".env")
 
@@ -51,7 +51,7 @@ def main():
         name=COLLECTION_NAME,
         metadata={
             "embedding_model": MODEL,
-            "data_version": "sample_v1",
+            "data_version": "baseline_page_v1",
         },
         configuration={
             "hnsw": {"space": "cosine"}
@@ -85,18 +85,21 @@ def main():
         max_retries=1,
     )
 
-    response = client.embeddings.create(
-        model=MODEL,
-        input=texts,
-    )
-
-    vectors = [
-        item.embedding
-        for item in sorted(
-            response.data,
-            key=lambda item: item.index
+    # 전체 PDF(1천여 청크)는 요청 1번 한도를 넘으므로 나눠서 임베딩
+    vectors = []
+    for start in range(0, len(texts), 64):
+        response = client.embeddings.create(
+            model=MODEL,
+            input=texts[start:start + 64],
         )
-    ]
+        vectors += [
+            item.embedding
+            for item in sorted(
+                response.data,
+                key=lambda item: item.index
+            )
+        ]
+        print(f"임베딩 {len(vectors)}/{len(texts)}")
 
     print("임베딩 생성 성공")
     print("벡터 차원:", len(vectors[0]))

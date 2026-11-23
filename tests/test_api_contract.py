@@ -20,11 +20,16 @@ def check(r):
         assert isinstance(e["document_id"], str)
         assert e["pdf_page"] is None or type(e["pdf_page"]) is int
     assert len(r.content) <= 64 * 1024
+    u = d["usage"]  # 규격 v2 (11/24부터 필수)
+    assert u["model"] == "gpt-6-luna" and u["embedding_model"] == "text-embedding-3-small"
+    assert all(type(u[k]) is int and u[k] >= 0 for k in ("input_tokens", "output_tokens", "total_tokens"))
+    assert u["total_tokens"] == u["input_tokens"] + u["output_tokens"]
     return d
 
 
 assert c.get("/health").json() == {"status": "ok"}
-check(c.post("/agent/invoke", json={"question": "MFC-L2805DW의 피크 소비 전력은?", "request_id": "r-1", "qid": 9}))
+server.answer_question = lambda q: {"answer": "a", "evidence": [], "usage": {"model": "gpt-6-luna", "input_tokens": 10, "output_tokens": 3}}
+assert check(c.post("/agent/invoke", json={"question": "MFC-L2805DW의 피크 소비 전력은?", "request_id": "r-1", "qid": 9}))["usage"]["total_tokens"] == 13
 check(c.post("/agent/invoke", content=b"not json"))  # 깨진 요청도 200
 
 # pipeline 이 이상한 값을 줘도 규격으로 정리되는지
