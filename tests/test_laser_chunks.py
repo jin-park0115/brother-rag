@@ -68,3 +68,11 @@ for f in facts:
         assert "목록에 없는" not in f["content"], f["content"]
 assert "목록에 없는 대상 레이저 모델: HL-L2464DW" in fact(627, "LAN", "10Base-T")["content"]  # LAN은 항목 전체에 HL 없음
 print("OK 목록에 없음 = 항목 기준")
+
+# 6) 각주 조건 보존 (#31 리뷰) — 다른 쪽 각주는 related_pdf_pages로 연결
+res = fact(626, "Resolution", "600 x 600 dpi(ADF에서)")
+assert "각주1(PDF 627쪽): ADF 모델만 해당" in res["content"] and 627 in res["related_pdf_pages"]
+assert "ISO/IEC 24734" in fact(627, "단면 인쇄", "분당 최대 28페이지(A4 크기)")["content"]
+assert "대각선 방향으로 측정" in fact(622, "액정 디스플레이", "2.7인치")["content"]
+assert not any(re.search(r"(?<=\S)\s[1-9]$", v) for f in facts for v in f["content"].splitlines() if not v.startswith("각주"))  # 값 끝 각주 번호는 뗌
+print("OK 각주")

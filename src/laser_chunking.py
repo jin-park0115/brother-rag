@@ -23,7 +23,7 @@ import pymupdf  # noqa: E402
 import chunking as A  # noqa: E402  (A 소유 — 수정 금지, 함수만 사용)
 
 DOC = "MAN-LASER-CVL2508"
-DATA_VERSION = "c_laser_v1"
+DATA_VERSION = "c_laser_v3"  # v2: 각주 원문 첨부, v3: 모델 구분 없는 행을 "공통"이라 쓰지 않음
 SPEC_PAGES = range(622, 628)  # Home > 부록 > 사양 (628~629 컴퓨터 요구 사항 표는 글자가 칸마다 쪼개져 제외 — 절 청크로만)
 MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
 LABEL_X = 100    # 이보다 왼쪽 = 표의 항목(레이블) 열
@@ -103,21 +103,36 @@ def headings(page):
     return [(y, t) for y, x, s, t in page_rows(page) if 12.0 <= s <= 13.0]
 
 
-def row_facts(section, carry, value, pno):
-    """한 행(항목 칸들 + 값 칸) → 사실 목록."""
-    label_parts, label_models = [], []
+FOOTNOTE = re.compile(r"(?<=\S)((?:\s[1-9])+)\s*$")  # 줄 끝 각주 번호: '인쇄 속도 1 2', '…(ADF에서) 1'
+
+
+def footnote_nums(lines):
+    out = []
+    for t in lines or []:
+        m = FOOTNOTE.search(t)
+        if m:
+            out += [int(n) for n in m.group(1).split()]
+    return out
+
+
+def row_facts(section, carry, value, pno, y=0.0):
+    """한 행(항목 칸들 + 값 칸) → 사실 목록. 항목 칸의 각주 번호는 그 행의 모든 사실에, 값 칸의 번호는 그 묶음에 붙인다."""
+    label_parts, label_models, label_notes = [], [], []
     for c in carry:
         if c:
+            label_notes += footnote_nums(c)
             head, groups = split_models(c)
             label_parts.append(head)
             for ms, _ in groups:
                 label_models += ms
     head, groups = split_models(value)
     item = label_text(label_parts)
+    base = {"section": section, "item": item, "page": pno, "y": y}
     if groups:
-        return [{"section": section, "item": item, "models": ms, "values": head + vals, "page": pno} for ms, vals in groups]
-    return [{"section": section, "item": item, "models": label_models or list(LASER),
-             "values": head, "page": pno, "common": not label_models}]
+        return [{**base, "models": ms, "values": head + vals, "notes": label_notes + footnote_nums(head + vals)}
+                for ms, vals in groups]
+    return [{**base, "models": label_models or list(LASER), "values": head, "common": not label_models,
+             "notes": label_notes + footnote_nums(head)}]
 
 
 def borderless_rows(page, bounds):
@@ -187,6 +202,7 @@ def spec_facts(pdf, pages):
             top, rows = borderless_rows(page, bounds)
             if top and facts and not facts[-1]["values"]:
                 facts[-1]["values"] = top
+                facts[-1]["notes"] = facts[-1].get("notes", []) + footnote_nums(top)
             for carry, vals in rows:
                 if vals:
                     facts += row_facts(section, carry, vals, pno)
@@ -211,21 +227,36 @@ def spec_facts(pdf, pages):
                 if r == 0 and not any(carry) and facts:  # 앞 쪽에서 넘어온 행의 나머지 값
                     facts[-1]["values"] += value
                     continue
-                facts += row_facts(section, carry, value, pno)
-    for f in facts:  # 값 끝에 붙은 각주 번호 ('LCD 1', '최대 400페이지 1') 떼기
-        f["values"] = [re.sub(r"(?<=\D)\s\d$", "", v) if re.search(r"\d.*\s\d$", v) else v for v in f["values"]]
+                facts += row_facts(section, carry, value, pno, y=row.bbox[1])
+    for f in facts:  # 값 끝 각주 번호는 떼고(본문은 아래 각주 줄로 따로 붙임)
+        f["values"] = [FOOTNOTE.sub("", v).strip() for v in f["values"]]
     return facts
 
 
-def fact_chunk(f, k, crumb, item_models):
+def footnote_lines(f, info):
+    """A의 footnote_lookup()으로 각주 원문 찾기 (같은 쪽 행 아래 → 다음 3쪽). → (줄 목록, 다른 쪽 번호들)"""
+    lines, related = [], []
+    for n in sorted(set(f.get("notes", []))):
+        j, d = A.footnote_lookup(info, f["page"] - 1, n, f.get("y", 0.0))
+        if d:
+            where = "" if j == f["page"] - 1 else f"(PDF {j + 1}쪽)"
+            lines.append(f"각주{n}{where}: {d}")
+            if j != f["page"] - 1 and (j + 1) not in related:
+                related.append(j + 1)
+    return lines, related
+
+
+def fact_chunk(f, k, crumb, item_models, info):
     """item_models = 같은 항목(절+항목 이름)의 모든 행에 나온 모델. '목록에 없음'은 행이 아니라 **항목 전체** 기준.
     (예: 단면 인쇄 속도는 28/30/34ppm 세 행으로 나뉘어 5개 모델이 다 있음 → 어느 행에도 '목록에 없음'을 쓰면 안 됨)"""
     rows_targets = [m for m in LASER if m in f["models"]]
     missing = [m for m in LASER if m not in item_models]
     item = f["item"]
     path = f"{crumb} > {f['section']}" + (f" > {item}" if item else "")
-    if f.get("common"):  # 모델 목록 없는 행 = 표 전체 공통
-        scope = "이 항목은 모델 구분 없이 표기됨 (이 설명서의 레이저 대상 모델 공통)\n"
+    if f.get("common"):
+        # 모델 목록이 없는 행. '모든 모델에 적용'이라고 쓰면 안 됨 — 'ADF 폭'처럼 각주로 'ADF 모델에만 해당'인 행이 있고,
+        # 그걸 'L2605DW도 ADF 지원'으로 읽은 오답이 나옴 (Q09). 구분 표기가 없다는 사실만 적는다.
+        scope = "이 행에는 모델별 구분 표기가 없음 (적용 조건은 아래 각주와 같은 절의 다른 항목 참고)\n"
     elif missing:
         scope = (f"이 값의 적용 모델(대상 모델 중): {', '.join(rows_targets)}\n"
                  f"이 항목의 적용 모델 목록에 없는 대상 레이저 모델: {', '.join(missing)}\n")
@@ -233,7 +264,8 @@ def fact_chunk(f, k, crumb, item_models):
         others = [m for m in LASER if m not in rows_targets]
         scope = (f"이 값의 적용 모델(대상 모델 중): {', '.join(rows_targets)}\n"
                  + (f"({', '.join(others)}의 값은 같은 항목의 다른 행에 따로 기재)\n" if others else ""))
-    content = f"[{path}]\n" + scope + "\n".join(f["values"])
+    notes, related = footnote_lines(f, info)  # 각주 조건 (#31 리뷰: 'ADF 모델만 해당', '단면 인쇄용 ISO/IEC 24734')
+    content = f"[{path}]\n" + scope + "\n".join(f["values"] + notes)
     return {
         "document_id": DOC,
         "chunk_id": f"{DOC}#p{f['page']}#f{k:02d}",
@@ -246,7 +278,7 @@ def fact_chunk(f, k, crumb, item_models):
         "row_models": rows_targets,  # 그 행이 실제로 적용되는 대상 모델 (A의 spec_rows.py와 같은 필드명)
         "source_pdf_page": f["page"],
         "printed_page": f["page"] - A.SCOPE["page_offset"][DOC],
-        "related_pdf_pages": [],
+        "related_pdf_pages": related,
         "source_url": A.URLS.get(DOC),
         "version": A.VERSIONS.get(DOC),
         "data_version": DATA_VERSION,
@@ -266,6 +298,10 @@ def build():
         c.setdefault("chunk_type", "section")
     pdf = pymupdf.open(ROOT / f"data/raw/{DOC}.pdf")
     raw = spec_facts(pdf, SPEC_PAGES)
+    # A의 page_lines()로 각주 정의를 읽는다 (사양표 쪽 + 각주가 넘어갈 수 있는 다음 3쪽만)
+    info = [([], [], [])] * len(pdf)
+    for p in range(SPEC_PAGES.start, min(SPEC_PAGES.stop + 3, len(pdf) + 1)):
+        info[p - 1] = A.page_lines(pdf[p - 1])
     item_models = {}  # (절, 항목) → 그 항목의 모든 행에 나온 모델
     for f in raw:
         item_models.setdefault((f["section"], f["item"]), set()).update(f["models"])
@@ -275,7 +311,7 @@ def build():
             continue  # 크기(치수)는 그림 속 *, **, *** 표시와 함께 봐야 해서 사실로는 안 만듦 (절 청크에 원문 있음)
         if f["values"] and any(m in LASER for m in f["models"]):  # 대상 모델이 하나도 없는 행은 버림
             k += 1
-            facts.append(fact_chunk(f, k, "부록 > 사양", item_models[(f["section"], f["item"])]))
+            facts.append(fact_chunk(f, k, "부록 > 사양", item_models[(f["section"], f["item"])], info))
     report = {"base_chunks": len(base), "replaced_a_table_rows": len(a_rows), "dropped_no_target": len(base) - len(kept),
               "section_chunks": len(kept), "spec_facts": len(facts)}
     return kept + facts, report
