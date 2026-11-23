@@ -11,7 +11,10 @@
 - 부록 사양표는 src/spec_rows.py로 행 단위 청크(chunk_type=table_row). 행별 적용 모델은 row_models에 기록하고,
   applicable_models는 문서 단위로 둔다 (필터가 '지원 목록에 없음' 근거를 지우지 않게).
 
-실행: python src/chunking.py  → data/processed/chunks.jsonl
+실행: python src/chunking.py
+  → data/processed/chunks_inkjet.jsonl (A 잉크젯)
+  → data/processed/chunks.jsonl (잉크젯 + C의 chunks_laser.jsonl 이어 붙임, B에게 인계) + chunks.meta.json
+  chunk_doc(doc_id)는 C의 src/laser_chunking.py도 불러 쓴다 (레이저 사양표 행 청크는 C가 따로 만듦).
 """
 import json
 import re
@@ -36,8 +39,11 @@ DOCS = list(SCOPE["page_offset"])
 MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
 MAX_CHARS = 800
 OVERLAP_LINES = 1
-DATA_VERSION = "a_chunk800_v1.3"
+DATA_VERSION = "a_chunk800_v1.4"
 KST = timezone(timedelta(hours=9))
+A_DOCS = ["MAN-INKJET-CVT830"]          # A 담당 (노션 Day 2): 잉크젯. 레이저는 C의 src/laser_chunking.py
+SPEC_ROW_DOCS = {"MAN-INKJET-CVT830"}   # 사양표 행 청크는 잉크젯만 (레이저 사양표는 C가 spec_fact로 만듦 → 중복 방지)
+LASER_FILE = ROOT / "data/processed/chunks_laser.jsonl"
 SKIP_HEADINGS = {"참고", "중요", "관련 정보", "관련 내용:"}
 
 
@@ -212,7 +218,7 @@ def chunk_doc(doc_id):
         printed = pno - off
         body = clean(raw_lines, printed)
         rows = []
-        if crumb.startswith("부록 > 사양"):   # 사양표: 표 안 줄은 행 단위 청크로, 표 밖 줄(소제목·참고·각주)은 기존 방식
+        if crumb.startswith("부록 > 사양") and doc_id in SPEC_ROW_DOCS:   # 사양표: 표 안 줄은 행 단위 청크로, 표 밖 줄(소제목·참고·각주)은 기존 방식
             # 소제목별 적용 범위 ('이 기능은 MFC 모델에서 사용할 수 있습니다') → 그 소제목 아래 행에 적용
             marks_sub = []
             for y, t, is_sub in raw_lines:
@@ -312,33 +318,57 @@ def chunk_doc(doc_id):
     return chunks
 
 
+def check(chunks, label):
+    """통합 검사: chunk_id 유일, 문서 ID, 대상 모델, 빈 본문, 페이지 정수"""
+    docs = set(SCOPE["page_offset"])
+    ids = [c["chunk_id"] for c in chunks]
+    dup = len(ids) - len(set(ids))
+    bad = [c["chunk_id"] for c in chunks
+           if c.get("document_id") not in docs or not str(c.get("content", "")).strip()
+           or not set(c.get("applicable_models") or []) <= set(TARGETS)
+           or not isinstance(c.get("source_pdf_page"), int)]
+    assert dup == 0 and not bad, f"{label}: 중복 {dup}개, 이상 {bad[:5]}"
+
+
 def main(out=ROOT / "data/processed/chunks.jsonl"):
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    allc = [c for d in DOCS for c in chunk_doc(d)]
-    ids = [c["chunk_id"] for c in allc]
-    assert len(ids) == len(set(ids)), "중복 chunk_id"
+    inkjet = [c for d in A_DOCS for c in chunk_doc(d)]
+    check(inkjet, "잉크젯")
+    ink_file = out.parent / "chunks_inkjet.jsonl"
+    ink_file.write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in inkjet), encoding="utf-8")
+    laser = []
+    if LASER_FILE.exists():   # C 결과물을 이어 붙여 B에게 줄 단일 파일을 만든다
+        laser = [json.loads(l) for l in LASER_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
+        assert all(c["document_id"] == "MAN-LASER-CVL2508" for c in laser), "chunks_laser.jsonl에 레이저 외 문서"
+    else:
+        print(f"⚠️ {LASER_FILE.name} 없음 → 잉크젯만 저장 (C: python src/laser_chunking.py)")
+    allc = inkjet + laser
+    check(allc, "통합")
     with out.open("w", encoding="utf-8") as f:
         for c in allc:
             f.write(json.dumps(c, ensure_ascii=False) + "\n")
     lens = sorted(len(c["content"]) for c in allc)
     meta = {   # B 인계용: 생성 시각·청크 수·스키마 버전 (노션 Day 2)
         "generated_at": datetime.now(KST).isoformat(timespec="seconds"),
-        "data_version": DATA_VERSION,
+        "data_version": {"MAN-INKJET-CVT830": DATA_VERSION,
+                         "MAN-LASER-CVL2508": sorted({c.get("data_version") for c in laser}) or None},
         "schema": "docs/interfaces.md A→B 청크 v1",
-        "chunker": "src/chunking.py",
+        "chunker": {"MAN-INKJET-CVT830": "src/chunking.py (A)", "MAN-LASER-CVL2508": "src/laser_chunking.py (C)"},
         "params": {"max_chars": MAX_CHARS, "overlap_lines": OVERLAP_LINES, "min_tail_chars": MIN_CHARS},
         "chunk_count": len(allc),
         "by_document": {d: sum(c["document_id"] == d for c in allc) for d in DOCS},
+        "by_chunk_type": {t: sum((c.get("chunk_type") or "section") == t for c in allc)
+                          for t in sorted({c.get("chunk_type") or "section" for c in allc})},
         "avg_chars": sum(lens) // len(lens),
         "max_chars_actual": lens[-1],
         "under_150_chars": sum(n < 150 for n in lens),
-        "with_related_pdf_pages": sum(bool(c["related_pdf_pages"]) for c in allc),
+        "with_related_pdf_pages": sum(bool(c.get("related_pdf_pages")) for c in allc),
         "empty_applicable_models": sum(not c["applicable_models"] for c in allc),
         "source_sha256": {d["document_id"]: d["sha256"] for d in MANIFEST["documents"]},
     }
     out.with_suffix(".meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"{len(allc)} chunks → {out}  (평균 {meta['avg_chars']}자, 최대 {lens[-1]}자) + {out.with_suffix('.meta.json').name}")
+    print(f"잉크젯 {len(inkjet)} + 레이저 {len(laser)} = {len(allc)} chunks → {out} (+ {ink_file.name}, {out.with_suffix('.meta.json').name})")
 
 
 if __name__ == "__main__":
