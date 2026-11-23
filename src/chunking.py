@@ -25,9 +25,9 @@ from pathlib import Path
 import pymupdf
 
 try:
-    from src.spec_rows import table_rows, section_scope, error_rows
+    from src.spec_rows import table_rows, section_scope, error_rows, END_SYL
 except ImportError:  # python src/chunking.py 로 실행할 때
-    from spec_rows import table_rows, section_scope, error_rows
+    from spec_rows import table_rows, section_scope, error_rows, END_SYL
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = json.loads((ROOT / "config/model_catalog.json").read_text(encoding="utf-8"))
@@ -204,7 +204,17 @@ def chunk_doc(doc_id):
         raw_lines, marks, _ = info[i]
         texts = [x[1] for x in raw_lines]
         new_crumb = next((t for t in texts[:3] if t.startswith("Home >")), None)
+        crumb_tail = None
         if new_crumb:  # 새 토픽 시작
+            # v1.7: 경로가 길어 둘째 줄로 넘어간 경우('…에서 사' + '진 인쇄 > …') 이어 붙이고 본문에서 뺀다
+            ci = texts.index(new_crumb)
+            if ci + 1 < len(raw_lines) and raw_lines[ci + 1][0] - raw_lines[ci][0] <= 14 and len(new_crumb) >= 40 \
+                    and not raw_lines[ci + 1][2] and not texts[ci + 1].startswith("관련 모델"):
+                crumb_tail = (raw_lines[ci + 1][0], texts[ci + 1])
+                a, b = new_crumb[-1], crumb_tail[1][0]
+                same = (re.match(r"[가-힣]", a) and re.match(r"[가-힣]", b) and not re.match(END_SYL, a)) \
+                    or (re.match(r"[A-Za-z]", a) and re.match(r"[A-Za-z]", b))   # '…용지에' + '인쇄' 는 띄움
+                new_crumb = new_crumb + ("" if same else " ") + crumb_tail[1]
             crumb = new_crumb.removeprefix("Home >").strip()
             sub = ""
             rel = [t for t in texts if t.startswith("관련 모델")]
@@ -219,6 +229,8 @@ def chunk_doc(doc_id):
                 related_line, applicable = "", doc_targets
         printed = pno - off
         body = clean(raw_lines, printed)
+        if crumb_tail:
+            body = [x for x in body if not (abs(x[0] - crumb_tail[0]) < 1 and x[1] == crumb_tail[1])]
         rows = []
         if crumb.startswith("부록 > 사양") and doc_id in SPEC_ROW_DOCS:   # 사양표: 표 안 줄은 행 단위 청크로, 표 밖 줄(소제목·참고·각주)은 기존 방식
             # 소제목별 적용 범위 ('이 기능은 MFC 모델에서 사용할 수 있습니다') → 그 소제목 아래 행에 적용
