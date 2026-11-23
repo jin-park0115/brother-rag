@@ -1,0 +1,282 @@
+"""C / 레이저 설명서(MAN-LASER-CVL2508, 633p) 전용 청킹.
+
+A의 src/chunking.py(잉크젯·공통)는 수정하지 않고 가져다 쓴다:
+  1) A의 chunk_doc()로 절·800자 단위 청크를 만든다 (각주·절 경로·모델별 블록 처리 포함).
+  2) 레이저만의 처리:
+     - 대상 모델이 0개인 청크(MFC-L2920DW 전용 절 등)는 버린다 → 모델명 없는 질문의 전체 검색에 섞이지 않게.
+     - 사양표(부록 > 사양, 622~629p)를 **행 단위 사실 청크**로 추가한다.
+       표의 행마다 (항목, 그 행의 모델 목록, 값)을 뽑고, 대상 모델이 하나도 없는 행은 버린다.
+       "이 항목의 적용 모델 목록에 없는 대상 모델"도 적어서 '지원 목록에 없음' 질문에 답할 수 있게 한다.
+
+실행: python src/laser_chunking.py  → data/processed/chunks_laser.jsonl
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+import pymupdf  # noqa: E402
+
+import chunking as A  # noqa: E402  (A 소유 — 수정 금지, 함수만 사용)
+
+DOC = "MAN-LASER-CVL2508"
+DATA_VERSION = "c_laser_v1"
+SPEC_PAGES = range(622, 628)  # Home > 부록 > 사양 (628~629 컴퓨터 요구 사항 표는 글자가 칸마다 쪼개져 제외 — 절 청크로만)
+MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
+LABEL_X = 100    # 이보다 왼쪽 = 표의 항목(레이블) 열
+BODY_SIZE = 9.0  # 이보다 작은 글자 = 각주 본문·쪽번호
+
+
+def targets():
+    """대상 10개 코드. model_catalog.json이 리스트든 dict(target_models)든 읽는다."""
+    cat = json.loads((ROOT / "config/model_catalog.json").read_text(encoding="utf-8"))
+    if isinstance(cat, dict):
+        cat = [m["product_code"] if isinstance(m, dict) else m for m in cat.get("target_models", [])]
+    return cat
+
+
+TARGETS = targets()
+LASER = [m for m in TARGETS if "-L" in m]
+
+
+def page_rows(page):
+    """(y, x, size, text) 줄 목록. 같은 줄의 span은 합친다."""
+    rows = []
+    for b in page.get_text("dict")["blocks"]:
+        for l in b.get("lines", []):
+            t = "".join(s["text"] for s in l["spans"]).strip()
+            if t:
+                rows.append((round(l["bbox"][1], 1), l["bbox"][0], l["spans"][0]["size"], t))
+    return sorted(rows)
+
+
+MODEL_OPEN = re.compile(r"\((?=[^)]*(?:DCP|MFC|HL)-)")  # '(모델/...' 시작
+
+
+def cell_lines(page, cell):
+    """표 칸 안의 글자를 원문 그대로 (find_tables의 extract는 'MFC-L2805DW'를 'MFC L2805DW'로 깨뜨림)."""
+    if cell is None:
+        return None
+    lines = [l.strip() for l in page.get_text("text", clip=pymupdf.Rect(cell)).splitlines()]
+    return [l for l in lines if l and l != "•"]
+
+
+def split_models(lines):
+    """칸의 줄들을 [앞부분(모델 목록 앞 글자), [(모델들, 값 줄들), ...]]로 나눈다.
+    모델 목록은 '/'로 끝나면 다음 줄로 이어지고 ')'로 닫힌다. '양면 인쇄 수신(MFC-.../' 처럼 글자 뒤에 붙기도 한다."""
+    head, groups, i = [], [], 0
+    while i < len(lines):
+        t = lines[i]
+        m = MODEL_OPEN.search(t)
+        if m:
+            before, text = t[:m.start()].strip(), t[m.start():]
+            while ")" not in text and i + 1 < len(lines):
+                i += 1
+                text += lines[i]
+            close = text.index(")")
+            if before:
+                head.append(before)
+            groups.append((MODEL_RE.findall(text[:close]), [text[close + 1:].strip()] if text[close + 1:].strip() else []))
+        elif groups:
+            groups[-1][1].append(t)
+        else:
+            head.append(t)
+        i += 1
+    return head, groups
+
+
+def label_text(parts):
+    """'인쇄 속도 1 2' · '음압 5' → 각주 번호 떼고 ' > '로 잇기."""
+    out = []
+    for p in parts:
+        p = re.sub(r"(?:\s\d)+\s*$", "", " ".join(p)).strip()
+        if p and p not in out:
+            out.append(p)
+    return " > ".join(out)
+
+
+def headings(page):
+    """(y, 제목) — 사양표 절 제목('프린터 사양')은 12.5pt."""
+    return [(y, t) for y, x, s, t in page_rows(page) if 12.0 <= s <= 13.0]
+
+
+def row_facts(section, carry, value, pno):
+    """한 행(항목 칸들 + 값 칸) → 사실 목록."""
+    label_parts, label_models = [], []
+    for c in carry:
+        if c:
+            head, groups = split_models(c)
+            label_parts.append(head)
+            for ms, _ in groups:
+                label_models += ms
+    head, groups = split_models(value)
+    item = label_text(label_parts)
+    if groups:
+        return [{"section": section, "item": item, "models": ms, "values": head + vals, "page": pno} for ms, vals in groups]
+    return [{"section": section, "item": item, "models": label_models or list(LASER),
+             "values": head, "page": pno, "common": not label_models}]
+
+
+def borderless_rows(page, bounds):
+    """테두리가 끊겨 find_tables()가 못 찾는 쪽(623p): 앞 쪽 표의 열 위치로 줄을 칸에 나눠 행을 다시 만든다.
+    → (윗쪽 행 이어짐 값, [(항목 칸들, 값 줄들), ...])"""
+    lines = [(y, x, t) for y, x, s, t in page_rows(page)
+             if s >= BODY_SIZE and not t.startswith("Home >") and not (t.isdigit() and x > 450) and t != "•"
+             and not re.fullmatch(r"\*+", t)]  # 그림 속 치수 표시(*, **)는 버림
+    col = lambda x: max([i for i, b in enumerate(bounds) if x >= b - 3] or [0])
+    nlab = len(bounds) - 1
+    carry, rows, top, cur = [None] * nlab, [], [], None
+    first_label_y = min((y for y, x, t in lines if 0 < col(x) < nlab), default=None)  # 첫 하위 항목 줄
+    in_models = False  # 항목 칸의 모델 목록이 다음 줄로 이어지는 중
+    for y, x, t in lines:
+        c = col(x)
+        if c < nlab:
+            if first_label_y is not None and y < first_label_y and c == 0:
+                carry[0] = (carry[0] or []) + [t]  # 쪽 맨 위에 되풀이된 큰 항목 ('소비 전력 (평균)') — 부모 이름으로만
+                continue
+            is_models = t.startswith("(") and bool(MODEL_RE.search(t))
+            if in_models or (t.startswith("(") and not is_models and cur is not None):
+                # 모델 목록의 이어지는 줄, 또는 '(저소음 모드)' 같은 바로 윗 항목의 꾸밈말 → 현재 행 이름에 붙임
+                carry[c] = (carry[c] or []) + [t]
+                cur[0][c] = list(carry[c])
+                in_models = in_models and not t.rstrip().endswith(")")
+                continue
+            if is_models:  # 항목 칸의 모델 목록('무게' 아래 '(HL-L2464DW/...)') → 같은 부모로 새 행
+                parent = [p for p in (carry[c] or []) if not (p.startswith("(") and MODEL_RE.search(p))][:1]
+                carry[c] = parent + [t]
+                carry[c + 1:] = [None] * (nlab - c - 1)
+                cur = ([list(x) if x else None for x in carry], [])
+                rows.append(cur)
+                in_models = not t.rstrip().endswith(")")
+                continue
+            label_has_models = cur is not None and any(
+                p.startswith("(") and MODEL_RE.search(p) for p in (cur[0][c] or []))
+            if cur is None or cur[1] or label_has_models:  # 값이 이미 붙었거나 모델 목록 뒤의 새 항목이면 새 행
+                carry[c] = [t]
+                carry[c + 1:] = [None] * (nlab - c - 1)
+                cur = ([list(x) if x else None for x in carry], [])
+                rows.append(cur)
+            else:  # 여러 줄로 된 항목 이름
+                carry[c] = (carry[c] or []) + [t]
+                cur[0][c] = list(carry[c])
+        elif cur is None:
+            top.append(t)
+        else:
+            cur[1].append(t)
+    return top, rows
+
+
+def spec_facts(pdf, pages):
+    """사양표 쪽들에서 표의 행마다 (절, 항목, 모델 목록, 값) 사실을 뽑는다.
+
+    - 칸 경계는 find_tables(), 글자는 칸 영역을 잘라 원문으로 읽는다.
+    - 왼쪽 칸(항목)이 비어 있으면(병합 칸) 윗행 값을 이어받는다.
+    - 값 칸 안의 '(모델/...)'가 모델별 하위 행을 연다. 항목 칸에 모델 목록이 붙은 경우(ADF)도 있다.
+    - 모델 목록이 없는 행 = 이 설명서의 모든 모델 공통.
+    - 쪽이 바뀌며 끊긴 행(값만 다음 쪽 맨 위에 있음)은 앞 사실에 이어 붙인다.
+    """
+    facts, section, bounds = [], "", None
+    for pno in pages:
+        page = pdf[pno - 1]
+        heads = headings(page)
+        tables = page.find_tables().tables
+        if not tables and bounds:
+            top, rows = borderless_rows(page, bounds)
+            if top and facts and not facts[-1]["values"]:
+                facts[-1]["values"] = top
+            for carry, vals in rows:
+                if vals:
+                    facts += row_facts(section, carry, vals, pno)
+            continue
+        for tb in tables:
+            above = [t for y, t in heads if y < tb.bbox[1]]
+            if above:
+                section = above[-1]
+            if tb.rows:  # 열마다 가장 왼쪽 칸 위치 (병합 칸은 None이라 행 하나로는 열이 빠짐)
+                bounds = [min((r.cells[j][0] for r in tb.rows if r.cells[j]), default=None) for j in range(tb.col_count)]
+                bounds = [b for b in bounds if b is not None]
+            carry = [None] * (tb.col_count - 1)
+            for r, row in enumerate(tb.rows):
+                cells = [cell_lines(page, c) for c in row.cells]
+                value = cells[-1]
+                for j, c in enumerate(cells[:-1]):  # 병합된 항목 칸은 윗행 값을 이어받음
+                    if c is not None:
+                        carry[j] = c
+                        carry[j + 1:] = [None] * (len(carry) - j - 1)
+                if not value:
+                    continue
+                if r == 0 and not any(carry) and facts:  # 앞 쪽에서 넘어온 행의 나머지 값
+                    facts[-1]["values"] += value
+                    continue
+                facts += row_facts(section, carry, value, pno)
+    for f in facts:  # 값 끝에 붙은 각주 번호 ('LCD 1', '최대 400페이지 1') 떼기
+        f["values"] = [re.sub(r"(?<=\D)\s\d$", "", v) if re.search(r"\d.*\s\d$", v) else v for v in f["values"]]
+    return facts
+
+
+def fact_chunk(f, k, crumb):
+    rows_targets = [m for m in LASER if m in f["models"]]
+    missing = [m for m in LASER if m not in f["models"]]
+    item = f["item"]
+    path = f"{crumb} > {f['section']}" + (f" > {item}" if item else "")
+    if f.get("common"):  # 모델 목록 없는 행 = 표 전체 공통
+        scope = "이 항목은 모델 구분 없이 표기됨 (이 설명서의 레이저 대상 모델 공통)\n"
+    else:
+        scope = (f"이 항목의 적용 모델(대상 모델 중): {', '.join(rows_targets)}\n"
+                 f"이 항목의 적용 모델 목록에 없는 대상 레이저 모델: {', '.join(missing) or '없음'}\n")
+    content = f"[{path}]\n" + scope + "\n".join(f["values"])
+    return {
+        "document_id": DOC,
+        "chunk_id": f"{DOC}#p{f['page']}#f{k:02d}",
+        "document_type": "manual",
+        "title": f"{f['section']} — {item}" if item else f["section"],
+        "section": path,
+        "content": content,
+        # 적용 모델 = 레이저 대상 5개 전체: '목록에 없음' 질문(예: L2605DW ADF)도 이 사실을 찾을 수 있게
+        "applicable_models": list(LASER),
+        "fact_models": rows_targets,  # 그 행이 실제로 적용되는 대상 모델
+        "source_pdf_page": f["page"],
+        "printed_page": f["page"] - A.SCOPE["page_offset"][DOC],
+        "related_pdf_pages": [],
+        "source_url": A.URLS.get(DOC),
+        "version": A.VERSIONS.get(DOC),
+        "data_version": DATA_VERSION,
+        "chunk_type": "spec_fact",
+    }
+
+
+def build():
+    A.TARGETS = TARGETS  # A 모듈은 리스트 형식 카탈로그를 기대 — 파일 형식과 무관하게 맞춰 준다
+    base = A.chunk_doc(DOC)
+    kept = [c for c in base if c["applicable_models"]]
+    for c in kept:
+        c["data_version"] = DATA_VERSION
+        c.setdefault("chunk_type", "section")
+    pdf = pymupdf.open(ROOT / f"data/raw/{DOC}.pdf")
+    facts, k = [], 0
+    for f in spec_facts(pdf, SPEC_PAGES):
+        if any(v.startswith("*") for v in f["values"]) or f["values"] == ["단위: mm"]:
+            continue  # 크기(치수)는 그림 속 *, **, *** 표시와 함께 봐야 해서 사실로는 안 만듦 (절 청크에 원문 있음)
+        if f["values"] and any(m in LASER for m in f["models"]):  # 대상 모델이 하나도 없는 행은 버림
+            k += 1
+            facts.append(fact_chunk(f, k, "부록 > 사양"))
+    report = {"base_chunks": len(base), "dropped_no_target": len(base) - len(kept),
+              "section_chunks": len(kept), "spec_facts": len(facts)}
+    return kept + facts, report
+
+
+def main(out=ROOT / "data/processed/chunks_laser.jsonl"):
+    chunks, report = build()
+    ids = [c["chunk_id"] for c in chunks]
+    assert len(ids) == len(set(ids)), "중복 chunk_id"
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(json.dumps(c, ensure_ascii=False) for c in chunks) + "\n", encoding="utf-8")
+    print(json.dumps(report, ensure_ascii=False), "→", out)
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])
