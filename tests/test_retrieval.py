@@ -77,6 +77,26 @@ class TestRetrieval(unittest.TestCase):
         self.assertIsNone(mock_search.call_args.kwargs["target_models"])
 
     @patch("src.retriever.vector_search")
+    def test_partial_unsupported(self, mock_search):
+        # 대상 모델 + 대상 외 모델 → 대상 모델만 검색, 대상 외 코드는 넘김 (#29 리뷰)
+        mock_search.return_value = [{"chunk_id": "c", "rank": 1}]
+        result = retrieve("MFC-L2805DW와 MFC-L2880DW 차이는?")
+
+        self.assertEqual(result["status"], "retrieved")
+        self.assertEqual(result["reason"], "partial_unsupported")
+        self.assertEqual(result["target_models"], ["MFC-L2805DW"])
+        self.assertEqual(result["unsupported_codes"], ["MFC-L2880DW"])
+
+    @patch("src.retriever.vector_search")
+    def test_ambiguous_searches_unfiltered(self, mock_search):
+        mock_search.return_value = [{"chunk_id": "c", "rank": 1}]
+        result = retrieve("DCP-T830 사양은?")
+
+        self.assertEqual(result["status"], "retrieved")
+        self.assertEqual(result["reason"], "ambiguous_model")
+        self.assertIsNone(mock_search.call_args.kwargs["target_models"])
+
+    @patch("src.retriever.vector_search")
     def test_model_mismatch(self, mock_search):
         result = retrieve(
             "MFC-L2805DW 소비 전력은?",

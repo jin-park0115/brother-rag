@@ -16,7 +16,7 @@ from openai import OpenAI
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 CFG = yaml.safe_load((ROOT / "config/generation.yaml").read_text(encoding="utf-8"))
-NOT_FOUND = "제공된 설명서에서 해당 정보를 찾을 수 없습니다."
+NOT_FOUND = "제공된 설명서에서 해당 정보를 확인할 수 없습니다."  # 거부 문구는 여기 하나만 (공지 621 예시와 같은 문장)
 
 SYSTEM = """너는 Brother 프린터 설명서 기술지원 담당이다. 아래 [근거]만 보고 한국어로 답한다.
 

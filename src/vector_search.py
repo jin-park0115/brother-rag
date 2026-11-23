@@ -1,5 +1,6 @@
 """B 담당: 모델 필터링을 포함한 Chroma Vector 검색."""
 
+import functools
 import json
 import os
 import re
@@ -29,6 +30,15 @@ def remove_model_codes(question):
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+@functools.lru_cache(maxsize=1)
+def _clients():
+    """OpenAI·Chroma 클라이언트는 한 번만 만든다 (#29 리뷰: 호출마다 새로 만들면 느림)."""
+    load_dotenv(ROOT / ".env")
+    client = OpenAI(api_key=os.environ["OPENAI_API_KEY"], timeout=30.0, max_retries=1)
+    collection = chromadb.PersistentClient(path=str(INDEX_PATH)).get_collection(name=COLLECTION_NAME)
+    return client, collection
+
+
 def vector_search(question, target_models, top_k=5):
     """지정된 모델에 적용되는 청크만 검색한다."""
     # target_models=None → 모델명 없는 질문: 모델 필터 없이 전체 검색
@@ -40,35 +50,28 @@ def vector_search(question, target_models, top_k=5):
     if not search_query:
         return []
 
-    load_dotenv(ROOT / ".env")
-
-    client = OpenAI(
-        api_key=os.environ["OPENAI_API_KEY"],
-        timeout=30.0,
-        max_retries=1,
-    )
-
-    model = os.getenv(
-        "OPENAI_EMBEDDING_MODEL",
-        "text-embedding-3-small",
-    )
-
-    db = chromadb.PersistentClient(path=str(INDEX_PATH))
-    collection = db.get_collection(name=COLLECTION_NAME)
+    client, collection = _clients()
 
     # 질문 임베딩 생성
     response = client.embeddings.create(
-        model=model,
+        model=os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
         input=search_query,
     )
 
     query_vector = response.data[0].embedding
 
-    # 샘플 10개를 모두 검색한 후 모델 기준으로 필터링
-    # 전체 PDF 인덱스에서는 DB 측 필터로 최적화할 예정
+    # 모델별 true/false 키가 있는 인덱스면 DB에서 바로 거른다 (#29 리뷰: 전체 1천여 개를 매번 받지 않게)
+    # 옛 인덱스(샘플 등)는 키가 없어서 전부 받아 파이썬에서 거른다
+    where = None
+    n = collection.count()
+    if target_models and collection.metadata.get("meta_schema") == "v2_model_flags":
+        flags = [{f"m_{m}": True} for m in target_models]
+        where = flags[0] if len(flags) == 1 else {"$or": flags}
+        n = min(top_k, n)
     results = collection.query(
         query_embeddings=[query_vector],
-        n_results=collection.count(),
+        n_results=n,
+        where=where,
         include=["documents", "metadatas", "distances"],
     )
 

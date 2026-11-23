@@ -1,4 +1,7 @@
-"""B 담당: 샘플 청크를 OpenAI로 임베딩하고 Chroma에 저장."""
+"""B 담당: 청크를 OpenAI로 임베딩하고 Chroma에 저장.
+
+청크 파일(chunk_id 집합)이 바뀌면 컬렉션을 지우고 새로 만든다 — upsert만 하면 옛 청크가 섞여 검색됨 (#29 리뷰).
+"""
 
 import json
 import os
@@ -14,6 +17,9 @@ INDEX_PATH = ROOT / os.getenv("CHROMA_INDEX_DIR", "data/indexes/chroma_v1")
 COLLECTION_NAME = os.getenv("CHROMA_COLLECTION", "brother_vector_v1")
 
 load_dotenv(ROOT / ".env")
+
+CATALOG = json.loads((ROOT / "config/model_catalog.json").read_text(encoding="utf-8"))
+META_SCHEMA = "v2_model_flags"  # 메타데이터 구조가 바뀌면 올림 → 인덱스 자동 재생성
 
 MODEL = os.getenv(
     "OPENAI_EMBEDDING_MODEL",
@@ -47,27 +53,28 @@ def main():
         path=str(INDEX_PATH)
     )
 
-    collection = db.get_or_create_collection(
+    data_version = chunks[0].get("data_version", "unknown")
+    wanted = {"embedding_model": MODEL, "data_version": data_version, "meta_schema": META_SCHEMA}
+
+    existing = next((c for c in db.list_collections() if c.name == COLLECTION_NAME), None)
+    if existing is not None:
+        old = db.get_collection(COLLECTION_NAME)
+        same = (all(old.metadata.get(k) == v for k, v in wanted.items())
+                and old.count() == len(ids) and set(old.get(ids=ids)["ids"]) == set(ids))
+        if same:
+            print("이미 같은 청크로 만든 인덱스입니다. (다시 만들려면 컬렉션을 지우세요)")
+            print("저장된 청크 수:", old.count(), "· data_version:", data_version)
+            return
+        print(f"청크가 바뀌어서 기존 컬렉션({old.count()}개, {old.metadata.get('data_version')})을 지우고 새로 만듭니다.")
+        db.delete_collection(COLLECTION_NAME)
+
+    collection = db.create_collection(
         name=COLLECTION_NAME,
-        metadata={
-            "embedding_model": MODEL,
-            "data_version": "baseline_page_v1",
-        },
+        metadata=wanted,
         configuration={
             "hnsw": {"space": "cosine"}
         },
     )
-
-    if collection.metadata.get("embedding_model") != MODEL:
-        raise ValueError("기존 인덱스의 임베딩 모델이 다릅니다.")
-
-    # 이미 모두 저장되어 있으면 API를 다시 호출하지 않음
-    existing_ids = set(collection.get(ids=ids)["ids"])
-
-    if existing_ids == set(ids) and collection.count() == len(ids):
-        print("이미 저장된 샘플 인덱스입니다.")
-        print("저장된 청크 수:", collection.count())
-        return
 
     # 3. 제목 + 본문을 임베딩 입력으로 준비
     texts = [
@@ -123,6 +130,8 @@ def main():
                 chunk.get("related_pdf_pages", [])
             ),
             "data_version": chunk.get("data_version", "sample_v1"),
+            # 모델별 true/false 키 → Chroma where 필터로 DB에서 바로 거름 (#29 리뷰)
+            **{f"m_{m}": m in chunk["applicable_models"] for m in CATALOG},
         })
 
     # 6. Chroma에 벡터·본문·메타데이터 저장
@@ -134,7 +143,7 @@ def main():
     )
 
     print("Chroma 저장 성공!")
-    print("저장된 청크 수:", collection.count())
+    print("저장된 청크 수:", collection.count(), "· data_version:", data_version)
     print("임베딩 모델:", MODEL)
     print("거리 지표: cosine")
     print("저장 위치:", INDEX_PATH)

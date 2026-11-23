@@ -36,8 +36,15 @@ def retrieve(query, target_models=None, mode="vector", top_k=5):
     routing = extract_models(query)
     routing_status = routing["routing_status"]
 
-    # 모델명 없는 질문은 거부하지 않고 모델 필터 없이 검색 (공통 절차 질문이 많음)
-    if routing_status == "missing_model":
+    # 대상 모델 + 대상 외 모델이 같이 있으면 대상 모델 부분은 검색 (#29 리뷰: 전체 거부보다 점수상 유리)
+    # 대상 외 코드는 unsupported_codes로 넘겨서 답변에서 안내
+    result["unsupported_codes"] = routing.get("unsupported_codes", [])
+    if routing_status == "unsupported_model" and routing["target_models"]:
+        routing_status = "resolved"
+        result["reason"] = "partial_unsupported"
+
+    # 모델명 없음·모호한 코드는 되물을 수 없으니(질문 1회) 거부하지 않고 모델 필터 없이 검색
+    if routing_status in ("missing_model", "ambiguous_model"):
         try:
             result["candidates"] = vector_search(question=query, target_models=None, top_k=top_k)
         except Exception as exc:
@@ -45,7 +52,7 @@ def retrieve(query, target_models=None, mode="vector", top_k=5):
             result["reason"] = type(exc).__name__
             return result
         result["status"] = "retrieved" if result["candidates"] else "abstained"
-        result["reason"] = "missing_model"
+        result["reason"] = routing_status
         return result
 
     if routing_status != "resolved":

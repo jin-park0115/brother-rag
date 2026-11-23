@@ -13,12 +13,12 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 
+from src.generate import NOT_FOUND as FALLBACK
 from src.pipeline import answer_question, usage as base_usage
 
 DOC_IDS = {"MAN-INKJET-CVT830", "MAN-LASER-CVL2508"}
 TIME_BUDGET_S = 50  # Runner 제한 60초 - 네트워크/터널 여유
 MAX_BYTES = 60_000  # 규격 64KB 이하
-FALLBACK = "제공된 설명서에서 해당 정보를 찾을 수 없습니다."
 
 ROOT = Path(__file__).resolve().parent
 LOG_PATH = ROOT / "logs/agent_runs.jsonl"  # git에 안 올림
