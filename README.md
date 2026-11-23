@@ -35,6 +35,11 @@ python tests/test_api_contract.py   # 규격 v1 형식 검사 → OK
 외부 주소: 교실이면 KANT_16F Wi-Fi IP `http://10.2.x.x:8001` (방화벽 8001 인바운드 허용), 밖이면 https 터널(ngrok / cloudflared). Portal [Agent 설정]에 저장 후 [사전 테스트].
 실제 RAG는 `src/pipeline.py`의 `answer_question()`에 연결.
 
+## 기록 문서
+- [`docs/submission_log.md`](docs/submission_log.md) — 사전 테스트·공식 제출 기록, 로컬 평가 요약
+- [`docs/experiment_log.md`](docs/experiment_log.md) — 실험별 상세 (청크·검색·프롬프트 비교)
+- 평가 실행: `python evaluation/run_eval.py --tag <버전이름>`
+
 ## 협업 규칙
 - 인터페이스(청크·검색 반환·status·로그 스키마)는 [`docs/interfaces.md`](docs/interfaces.md) 기준. 바꾸면 셋 다 공유
 - 브랜치: `feature/data-parsing`(A), `feature/hybrid-search`(B), `feature/answer-ui`(C) 등 → PR로만 `main` 반영
