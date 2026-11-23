@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 ROOT = Path(__file__).resolve().parent.parent
-CHUNKS_PATH = ROOT / "data/processed/chunks.jsonl"
+CHUNKS_PATH = ROOT / os.getenv("CHUNKS_PATH", "data/processed/chunks.jsonl")
 INDEX_PATH = ROOT / os.getenv("CHROMA_INDEX_DIR", "data/indexes/chroma_v1")
 COLLECTION_NAME = os.getenv("CHROMA_COLLECTION", "brother_vector_v1")
 
