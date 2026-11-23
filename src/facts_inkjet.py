@@ -13,7 +13,7 @@ import pymupdf
 ROOT = Path(__file__).resolve().parents[1]
 DOC = "MAN-INKJET-CVT830"
 OFF = 6
-DV = "a_chunk800_v1.6"
+DV = "a_chunk800_v1.7"
 INK = ["DCP-T530DW", "DCP-T730DW", "DCP-T830DW", "DCP-T835DW", "MFC-T930DW"]
 
 def claim(value, unit, page, chunk_id, quote, condition=None, footnote=None, section=None, row=None):
@@ -71,10 +71,10 @@ F = [
              section="인쇄 용지 사양", row="수동 급지 슬롯 > 최대 용지 용량")],
       note="항목 이름(모델 목록)이 459p→460p로 넘어감. 459p 행 청크(#p459#15·16)는 모델 범위가 5개로 넓게 잡혀 있어 이 사실의 모델 범위를 기준으로 삼는다"),
  fact(8, "메모리", "메모리 용량", "spec_value", INK,
-      [claim(128, "MB", 456, "MAN-INKJET-CVT830#p456#06", "메모리 용량 | 128MB", section="일반 사양", row="메모리 용량")],
+      [claim(128, "MB", 456, "MAN-INKJET-CVT830#p456#05", "메모리 용량 | 128MB", section="일반 사양", row="메모리 용량")],
       note="표에 모델 구분 없음"),
  fact(9, "팩스", "지원 모델", "availability", ["MFC-T930DW"],
-      [claim(True, None, 460, "MAN-INKJET-CVT830#p460#06", "이 기능은 MFC-T930DW/MFC-T935DW에서 사용할 수 있습니다.",
+      [claim(True, None, 460, "MAN-INKJET-CVT830#p460#02", "이 기능은 MFC-T930DW/MFC-T935DW에서 사용할 수 있습니다.",
              section="팩스 사양", row="소제목 아래 안내")],
       note="DCP 4종은 팩스 사양 적용 목록에 없음"),
  fact(10, "팩스", "메모리 전송", "spec_value", ["MFC-T930DW"],
@@ -91,8 +91,9 @@ F = [
 def validate(facts):
     targets = set(json.loads((ROOT / "config/model_catalog.json").read_text(encoding="utf-8")))
     chunk_file = ROOT / "data/processed/chunks_inkjet.jsonl"
-    ids = {json.loads(l)["chunk_id"] for l in chunk_file.read_text(encoding="utf-8").splitlines() if l.strip()} \
-        if chunk_file.exists() else None
+    chunks = {c["chunk_id"]: c["content"] for c in map(json.loads, filter(str.strip,
+              chunk_file.read_text(encoding="utf-8").splitlines()))} if chunk_file.exists() else None
+    ids = set(chunks) if chunks is not None else None
     pdf = pymupdf.open(ROOT / f"data/raw/{DOC}.pdf")
     norm = lambda t: re.sub(r"\s+", "", t)
     problems = []
@@ -106,6 +107,12 @@ def validate(facts):
                 problems.append((f["fact_id"], f"원문에 없음: {miss}"))
             if ids is not None and c["source_chunk_id"] not in ids:
                 problems.append((f["fact_id"], f"청크 없음: {c['source_chunk_id']} (chunking.py 다시 실행 또는 매핑 수정)"))
+            elif ids is not None:
+                # v1.7: ID만 있고 내용이 다른 청크를 가리키는 경우(청크 번호가 밀림)도 잡는다
+                body = norm(re.sub(r"\[각주\d\]", "", chunks[c["source_chunk_id"]]))
+                keys = c["quote_cells"] + [c["location"]["table_or_row"] or ""]
+                if not any(k and norm(k) in body for k in keys):
+                    problems.append((f["fact_id"], f"청크 내용 불일치: {c['source_chunk_id']} (청크 번호가 바뀌었는지 확인)"))
     assert len({f["fact_id"] for f in facts}) == len(facts), "중복 fact_id"
     return problems, ids is not None
 

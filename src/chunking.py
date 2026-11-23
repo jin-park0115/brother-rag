@@ -39,7 +39,7 @@ DOCS = list(SCOPE["page_offset"])
 MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
 MAX_CHARS = 800
 OVERLAP_LINES = 1
-DATA_VERSION = "a_chunk800_v1.6"
+DATA_VERSION = "a_chunk800_v1.7"
 KST = timezone(timedelta(hours=9))
 A_DOCS = ["MAN-INKJET-CVT830"]          # A 담당 (노션 Day 2): 잉크젯. 레이저는 C의 src/laser_chunking.py
 SPEC_ROW_DOCS = {"MAN-INKJET-CVT830"}   # 사양표 행 청크는 잉크젯만 (레이저 사양표는 C가 spec_fact로 만듦 → 중복 방지)
@@ -294,6 +294,8 @@ def chunk_doc(doc_id):
                 continue   # 대상 외 모델에만 적용되는 행은 버림 (C 레이저 행과 같은 규칙)
             above = [t for y, t in subs_on_page if y <= r["y"]]
             rsub = above[-1] if above else page_start_sub
+            if "컴퓨터 요구 사항" in (rsub or "") or "컴퓨터 요구 사항" in crumb:
+                continue   # v1.7: 칸마다 글자가 쪼개져 깨진 행만 나옴 → 제외 (C 레이저 628~629p와 같은 처리)
             path = crumb + (f" > {rsub}" if rsub else "")
             line = (" > ".join(r["labels"]) + ": " if r["labels"] else "(앞 쪽 표에서 이어지는 값) ") + r["value"]
             notes, related = [], []
@@ -324,6 +326,71 @@ def chunk_doc(doc_id):
 
 FAMILY = {"MAN-INKJET-CVT830": "잉크젯", "MAN-LASER-CVL2508": "레이저"}
 
+# v1.7: 사양표 항목 이름 ↔ 사용자가 쓰는 말 (BM25·임베딩이 정답 행을 찾게). 정답 값은 넣지 않고 '같은 뜻의 말'만.
+# 예) 질문 "프린터 방식" ↔ 표 "프린터 유형", 질문 "유선 LAN" ↔ 표 "LAN"
+ALIASES = [
+    ("프린터 유형", "프린터 방식, 프린터 종류, 인쇄 방식"),
+    ("프린트 헤드", "헤드, 노즐"),
+    ("메모리 용량", "메모리, 내장 메모리, RAM"),
+    ("액정 크리스탈 디스플레이", "LCD, 화면, 디스플레이, 액정"),
+    ("전원", "전압, 전원 사양"),
+    ("소비 전력", "소비전력, 전력 소비, 대기 전력, 절전 전력"),
+    ("무게", "중량, 본체 무게"),
+    ("소음 레벨", "소음, 소리 크기, 데시벨"),
+    ("온도", "작동 온도, 사용 환경 온도"),
+    ("습도", "작동 습도, 사용 환경 습도"),
+    ("자동 문서 공급장치", "ADF, 자동 원고 급지, 문서 급지"),
+    ("ADF 너비", "ADF 문서 폭, 자동 문서 공급장치 문서 크기"),
+    ("ADF 길이", "ADF 문서 길이, 자동 문서 공급장치 문서 크기"),
+    ("스캐너 유리", "평판, 원고대, 유리면"),
+    ("용지함", "용지 트레이, 급지함"),
+    ("최대 용지 용량", "적재량, 몇 장, 몇 매, 용지 매수"),
+    ("다용도 용지함", "MP 트레이, 다목적 용지함, 다용도 트레이"),
+    ("수동 급지 슬롯", "수동 급지, 수동 공급"),
+    ("용지 출력", "출력 용지함, 배출 매수"),
+    ("호환성", "팩스 규격"),
+    ("모뎀 속도", "팩스 전송 속도"),
+    ("주소록", "단축 다이얼, 전화번호 저장 개수"),
+    ("동보 전송", "여러 곳 동시 전송, 일괄 전송"),
+    ("자동 재다이얼", "재다이얼, 다시 걸기"),
+    ("메모리 전송", "메모리 저장 팩스 매수"),
+    ("용지 부족 수신", "용지 없을 때 수신, 메모리 수신"),
+    ("다중 복사", "여러 부 복사, 복사 매수"),
+    ("확대/축소", "배율, 확대 축소 비율"),
+    ("해상도", "dpi, Resolution"),
+    ("Resolution", "해상도, dpi"),
+    ("호환 가능 미디어", "USB 메모리, USB 플래시 드라이브, 외부 저장 장치"),
+    ("파일 형식", "지원 포맷, 파일 포맷"),
+    ("TWAIN", "스캐너 드라이버"),
+    ("WIA", "스캐너 드라이버"),
+    ("색 심도", "비트 심도, 컬러 비트"),
+    ("회색조", "그레이스케일"),
+    ("인쇄 폭", "인쇄 너비, 인쇄 가능 폭"),
+    ("복사 너비", "복사 폭"),
+    ("스캔 너비", "스캔 폭"),
+    ("테두리 없음", "무테 인쇄, 여백 없는 인쇄, 보더리스"),
+    ("자동 양면 인쇄", "양면 인쇄, 2-sided, 듀플렉스"),
+    ("인쇄 속도", "ppm, 분당 인쇄 매수"),
+    ("USB", "USB 연결, USB 케이블"),
+    ("무선 LAN", "Wi-Fi, 와이파이, 무선 네트워크, WLAN"),
+    ("LAN", "유선 LAN, 이더넷, 유선 네트워크, 랜선, 네트워크 케이블"),
+    ("네트워크 보안", "보안 프로토콜, SSL, TLS"),
+    ("WPS", "무선 간편 설정"),
+]
+
+
+def alias_line(label):
+    """항목 이름에 맞는 동의어 줄. '무선 LAN'에 걸리면 그 안의 'LAN'은 빼는 식으로 더 긴 이름을 우선."""
+    hit = [(k, v) for k, v in ALIASES if k in label]
+    hit = [(k, v) for k, v in hit
+           if not any(k != k2 and k in k2 and label.count(k) == label.count(k2) for k2, _ in hit)]
+    words = []
+    for _, v in hit:
+        for w in v.split(", "):
+            if w not in label and w not in words:
+                words.append(w)
+    return f"관련 검색어: {', '.join(words)}" if words else ""
+
 
 def add_scope_lines(chunks, doc_targets):
     """사양표 행 청크 본문에 적용 범위 줄을 넣는다 (LLM이 row_models를 직접 보게 — C 레이저 행과 같은 문구).
@@ -347,7 +414,8 @@ def add_scope_lines(chunks, doc_targets):
         lines = c["content"].split("\n")
         head, body = lines[0], lines[1:]
         k = next((i for i, l in enumerate(body) if re.match(r"각주\d", l)), len(body))
-        c["content"] = "\n".join([head] + body[:k] + [scope] + body[k:])
+        al = alias_line(c["_item"][1])   # v1.7: 항목: 값 바로 뒤에 동의어 줄
+        c["content"] = "\n".join([head] + body[:k] + ([al] if al else []) + [scope] + body[k:])
         del c["_item"], c["_restricted"]
 
 

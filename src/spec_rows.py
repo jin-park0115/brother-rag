@@ -12,8 +12,23 @@ MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
 LEAD_MODELS = re.compile(r"^\(?\s*((?:(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}\s*/?\s*)+)\)?\s*")
 
 
-def cell_text(raw_blocks, rect, marks_out):
-    """rect 안 글자를 줄 순서대로 모은다. 위첨자: g/m² 는 ², 그 외 숫자는 [각주N]."""
+HANGUL1 = re.compile(r"^[가-힣]$")
+
+
+def glue_lines(lines):
+    """좁은 항목 칸에서 단어 중간이 줄바꿈된 경우('용지 입' + '력') 공백 없이 잇는다 (v1.7, 항목 이름 전용).
+    앞 줄 마지막 토큰이나 다음 줄 첫 토큰이 한글 한 글자일 때만 붙인다."""
+    out = ""
+    for ln in lines:
+        if out and HANGUL1.match(out.split()[-1]) or (out and HANGUL1.match(ln.split()[0])):
+            out += ln
+        else:
+            out += (" " if out else "") + ln
+    return out
+
+
+def cell_text(raw_blocks, rect, marks_out, glue=False):
+    """rect 안 글자를 줄 순서대로 모은다. 위첨자: g/m² 는 ², 그 외 숫자는 [각주N]. glue=True: 항목 칸용 줄 잇기."""
     x0, y0, x1, y1 = rect
     lines = []
     for b in raw_blocks:
@@ -47,7 +62,7 @@ def cell_text(raw_blocks, rect, marks_out):
                     out += buf
             if out.strip():
                 lines.append(out.strip())
-    return " ".join(lines).strip()
+    return (glue_lines(lines) if glue else " ".join(lines)).strip()
 
 
 GROUP_START = re.compile(r"\s(?=\((?:DCP|MFC|HL)-[TL]\d)")   # 값 중간에서 '(모델/모델…)'로 새 묶음이 시작하는 곳
@@ -68,6 +83,13 @@ def split_value(value):
             out.append((set(MODEL_RE.findall(m.group(1))), p))
         else:
             out.append((None, p))
+    # '값1 (A/B) 값2 (C/D)'처럼 모델 묶음이 값 '뒤에' 붙는 칸 (v1.7):
+    # 그대로 두면 값이 한 칸씩 밀림(A → 값2, C → 빈 값). 마지막 조각이 모델 목록뿐이면 뒤 모델을 앞 값에 짝지운다
+    if len(out) >= 2 and out[0][0] is None and all(m for m, _ in out[1:]):
+        leads = [LEAD_MODELS.match(p).group(0).strip() for _, p in out[1:]]
+        rests = [out[0][1]] + [p[LEAD_MODELS.match(p).end():].strip() for _, p in out[1:]]
+        if not rests[-1]:
+            return [(out[i + 1][0], f"{leads[i]} {rests[i]}") for i in range(len(out) - 1)]
     # 모델 없는 조각이 앞 모델 조각의 이어지는 내용이면(예: 'Letter 크기' 줄) 앞 조각에 붙인다
     merged = []
     for models, p in out:
@@ -80,7 +102,8 @@ def split_value(value):
 
 def section_scope(text, doc_targets):
     """소제목 아래 '이 기능은 MFC-T930DW/MFC-T935DW에서 사용할 수 있습니다' / 'MFC 모델에서' → 적용 모델 집합"""
-    m = re.search(r"이 기능은 (.+?)에서 사용할 수 있습니다", text)
+    # '…에서 사용할 수 있습니다' / '…에 사용할 수 있습니다' 둘 다 (v1.7: 461p USB 사양은 '에')
+    m = re.search(r"이 기능은 (.+?)(?:에서|에)\s*사용할 수 있습니다", text)
     if not m:
         return None
     codes = set(MODEL_RE.findall(m.group(1)))
@@ -110,6 +133,9 @@ def table_rows(page, raw_blocks, doc_targets, prev_carry=None, scope_at=None):
                 continue
             # 마지막으로 글자가 있는 칸 = 값, 그 앞 칸들 = 항목 이름 (비어 있으면 위 행에서 이어받음)
             last = max(i for i, v in enumerate(texts) if v)
+            for i in range(last):   # 항목 칸은 단어 중간 줄바꿈을 붙여서 다시 읽음 (각주 표시는 위에서 이미 모음)
+                if texts[i]:
+                    texts[i] = cell_text(raw_blocks, row.cells[i], [], glue=True)
             labels = []
             before = list(carry)   # 이 행을 읽기 전의 이어받기 값
             for i in range(last):
