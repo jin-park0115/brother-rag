@@ -25,9 +25,9 @@ from pathlib import Path
 import pymupdf
 
 try:
-    from src.spec_rows import table_rows, section_scope
+    from src.spec_rows import table_rows, section_scope, error_rows
 except ImportError:  # python src/chunking.py 로 실행할 때
-    from spec_rows import table_rows, section_scope
+    from spec_rows import table_rows, section_scope, error_rows
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = json.loads((ROOT / "config/model_catalog.json").read_text(encoding="utf-8"))
@@ -42,6 +42,7 @@ OVERLAP_LINES = 1
 DATA_VERSION = "a_chunk800_v1.7"
 KST = timezone(timedelta(hours=9))
 A_DOCS = ["MAN-INKJET-CVT830"]          # A 담당 (노션 Day 2): 잉크젯. 레이저는 C의 src/laser_chunking.py
+ERROR_ROW_DOCS = {"MAN-INKJET-CVT830"}  # v1.7: 오류 메시지 표 → 메시지별 청크 (레이저는 C와 협의 후)
 SPEC_ROW_DOCS = {"MAN-INKJET-CVT830"}   # 사양표 행 청크는 잉크젯만 (레이저 사양표는 C가 spec_fact로 만듦 → 중복 방지)
 LASER_FILE = ROOT / "data/processed/chunks_laser.jsonl"
 SKIP_HEADINGS = {"참고", "중요", "관련 정보", "관련 내용:"}
@@ -193,6 +194,7 @@ def chunk_doc(doc_id):
     info = [page_lines(p) for p in pdf]
     crumb, related_line, applicable, sub = "", "", doc_targets, ""
     spec_carry, spec_scope_carry = [], [None]
+    err_last = None   # 쪽을 넘어가는 오류 메시지를 이어 붙일 마지막 청크
     now = datetime.now(KST).isoformat(timespec="seconds")
     chunks = []
     for i, page in enumerate(pdf):
@@ -240,10 +242,23 @@ def chunk_doc(doc_id):
             if not rects:   # 표를 못 찾은 쪽 → 이어받던 항목 이름은 더 이상 믿을 수 없음
                 spec_carry = []
             body = [x for x in body if x[2] or not any(r[1] - 1 <= x[0] <= r[3] + 1 for r in rects)]
-        if (sum(len(x[1]) for x in body) < 20 or is_index_page(body)) and not rows:
+        errs = []
+        if crumb.startswith("문제 해결 > 오류 및 유지보수 메시지") and doc_id in ERROR_ROW_DOCS:
+            # v1.7: 3칸 표(오류 메시지|원인|조치)를 메시지 하나 = 청크 하나로. 800자 자르기에서 메시지가 쪼개지던 문제
+            errs, erects = error_rows(page, page.get_text("rawdict")["blocks"])
+            body = [x for x in body if x[2] or not any(r[1] - 1 <= x[0] <= r[3] + 1 for r in erects)]
+        if (sum(len(x[1]) for x in body) < 20 or is_index_page(body)) and not rows and not errs:
             continue
         k = 0
-        subs_on_page = [(x[0], x[1]) for x in body if x[2]]
+        # 두 줄로 넘어간 소제목(예: 'DCP-T530DW/…/DCP-T735DW/' + 'DCP-T830DW/DCP-T835DW')은 한 소제목으로 합친다 (v1.7)
+        # → 다음 쪽으로 이어받을 때 둘째 줄만 남아 적용 모델이 줄어들던 문제 (오류 메시지 표 298~301p)
+        subs_on_page = []
+        for j, x in enumerate(body):
+            if x[2]:
+                if j and body[j - 1][2] and subs_on_page:
+                    subs_on_page[-1] = (subs_on_page[-1][0], subs_on_page[-1][1] + x[1])
+                else:
+                    subs_on_page.append((x[0], x[1]))
         page_start_sub = sub
         for grp in split(body, MAX_CHARS - len(crumb) - len(related_line) - 30) if sum(len(x[1]) for x in body) >= 20 else []:
             if grp[0][2]:
@@ -318,6 +333,37 @@ def chunk_doc(doc_id):
                 "collected_at": now, "data_version": DATA_VERSION, "chunk_type": "table_row",
                 "_item": (rsub, re.sub(r"\[각주\d\]", "", " > ".join(r["labels"]))), "_restricted": r["restricted"],
             })
+        for e in errs:   # 오류 메시지 청크
+            pairs = "\n".join((f"원인: {c}\n" if c else "") + (f"조치: {a}" if a else "") for c, a in e["pairs"]).strip()
+            if e["cont"]:
+                if err_last is not None and pairs:   # 앞 쪽 마지막 메시지에 이어 붙임
+                    c0, a0 = e["pairs"][0]
+                    if not c0 and a0:   # 조치 칸만 이어지는 경우 → 앞 조치 문장에 바로 붙임 ('재설정합니' + '다.')
+                        joiner = "" if re.search(r"[가-힣]$", err_last["content"]) and re.match(r"[가-힣]", a0) else " "
+                        rest = "\n".join((f"원인: {c}\n" if c else "") + (f"조치: {a}" if a else "") for c, a in e["pairs"][1:]).strip()
+                        err_last["content"] += joiner + a0 + ("\n" + rest if rest else "")
+                    else:
+                        err_last["content"] += "\n" + pairs
+                    if pno not in err_last["related_pdf_pages"]:
+                        err_last["related_pdf_pages"].append(pno)
+                continue
+            above = [t for y, t in subs_on_page if y <= e["y"]]
+            rsub = above[-1] if above else page_start_sub
+            sub_models = set(MODEL_RE.findall(rsub or ""))
+            models = [m for m in applicable if m in sub_models] if sub_models else applicable
+            if not models:
+                continue   # 대상 외 모델 전용 표
+            path = crumb + (f" > {rsub}" if rsub else "")
+            k += 1
+            err_last = {
+                "document_id": doc_id, "chunk_id": f"{doc_id}#p{pno}#{k:02d}", "document_type": "manual",
+                "title": e["msg"], "section": path,
+                "content": f"[{path}]\n오류 메시지: {e['msg']}\n{pairs}",
+                "applicable_models": models, "source_pdf_page": pno, "printed_page": printed,
+                "related_pdf_pages": [], "source_url": URLS.get(doc_id), "version": VERSIONS.get(doc_id),
+                "collected_at": now, "data_version": DATA_VERSION, "chunk_type": "error_message",
+            }
+            chunks.append(err_last)
         if subs_on_page:   # 다음 쪽으로 넘어가는 표의 소제목 이어받기
             sub = subs_on_page[-1][1]
     add_scope_lines(chunks, doc_targets)

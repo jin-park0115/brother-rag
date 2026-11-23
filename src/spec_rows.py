@@ -173,3 +173,65 @@ def table_rows(page, raw_blocks, doc_targets, prev_carry=None, scope_at=None):
                     "restricted": bool(label_models or models or sec is not None),
                 })
     return records, rects, carry
+
+
+END_SYL = "[다은는을를의에로고서면할된한인와과도만및등때중수것]"
+
+
+def glue_hangul(lines):
+    """좁은 칸에서 한글 단어가 줄 끝에서 잘린 경우('남' + '아 있는') 공백 없이 잇는다 (오류 메시지 표용)."""
+    out = ""
+    for ln in lines:
+        # 앞 줄이 조사·어미(다/은/는/을/를/할/된…)로 끝나면 단어 경계로 보고 띄운다 → '연결할 수', '급지된 용지'
+        if out and re.search(r"[가-힣]$", out) and re.match(r"[가-힣]", ln) and not re.search(END_SYL + "$", out):
+            out += ln
+        else:
+            out += (" " if out else "") + ln
+    return out
+
+
+def _cell_lines(raw_blocks, rect):
+    """칸 안 줄 목록 (cell_text와 같은 규칙, 각주 표시는 버림)"""
+    x0, y0, x1, y1 = rect
+    rows = []
+    for b in raw_blocks:
+        for l in b.get("lines", []):
+            ly = (l["bbox"][1] + l["bbox"][3]) / 2
+            if not (y0 - 1 <= ly <= y1 + 1):
+                continue
+            t = "".join(ch["c"] for s in l["spans"] for ch in s["chars"]
+                        if x0 - 1 <= (ch["bbox"][0] + ch["bbox"][2]) / 2 <= x1 + 1).strip()
+            if t:
+                rows.append((round(l["bbox"][1], 1), t))
+    rows.sort()
+    return [t for _, t in rows]
+
+
+def error_rows(page, raw_blocks):
+    """'오류 메시지 | 원인 | 조치' 표 → 메시지별 레코드 (v1.7).
+    - 첫 칸이 비어 있는('') 맨 위 행 = 앞 쪽 마지막 메시지가 이어지는 부분 → cont=True
+    - 첫 칸이 병합(None)된 행 = 같은 메시지의 다른 원인·조치 → 앞 레코드에 붙임
+    반환: (records, rects). record = dict(msg, pairs=[(원인, 조치)], y, cont)"""
+    records, rects = [], []
+    for t in page.find_tables().tables:
+        if t.col_count != 3:
+            continue
+        head = [glue_hangul(_cell_lines(raw_blocks, c)) if c else "" for c in t.rows[0].cells]
+        if head[:1] != ["오류 메시지"]:
+            continue
+        rects.append(t.bbox)
+        for row in t.rows[1:]:
+            cells = [glue_hangul(_cell_lines(raw_blocks, c)) if c else None for c in row.cells]
+            msg, cause, action = (cells + [None, None, None])[:3]
+            pair = (cause or "", action or "")
+            if not any(pair) and not msg:
+                continue
+            if msg is None and records:            # 병합된 메시지 칸 → 같은 메시지의 추가 원인·조치
+                records[-1]["pairs"].append(pair)
+            elif not msg and not records:           # 쪽 맨 위, 메시지 칸이 빈 행 → 앞 쪽에서 이어짐
+                records.append({"msg": "", "pairs": [pair], "y": row.bbox[1], "cont": True})
+            elif not msg:
+                records[-1]["pairs"].append(pair)
+            else:
+                records.append({"msg": msg, "pairs": [pair], "y": row.bbox[1], "cont": False})
+    return records, rects
