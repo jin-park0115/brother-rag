@@ -23,7 +23,9 @@ import pymupdf  # noqa: E402
 import chunking as A  # noqa: E402  (A 소유 — 수정 금지, 함수만 사용)
 
 DOC = "MAN-LASER-CVL2508"
-DATA_VERSION = "c_laser_v3"  # v2: 각주 원문 첨부, v3: 모델 구분 없는 행을 "공통"이라 쓰지 않음
+# v2: 각주 원문 첨부, v3: 모델 구분 없는 행을 "공통"이라 쓰지 않음
+# 절 청크는 A의 chunk_doc()로 만들어서 A 버전이 바뀌면 레이저 내용도 바뀜 → A 버전을 붙여 표시 (예: c_laser_v3+a_chunk800_v1.7)
+DATA_VERSION = f"c_laser_v3+{A.DATA_VERSION}"
 SPEC_PAGES = range(622, 628)  # Home > 부록 > 사양 (628~629 컴퓨터 요구 사항 표는 글자가 칸마다 쪼개져 제외 — 절 청크로만)
 MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
 LABEL_X = 100    # 이보다 왼쪽 = 표의 항목(레이블) 열
