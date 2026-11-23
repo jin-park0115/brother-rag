@@ -3,7 +3,9 @@ fastapi==0.165.0
 uvicorn==0.54.0
 httpx==0.28.1
 pydantic==2.14.4
-streamlit
 openai==3.57.0
 python-dotenv==1.2.4
 PyYAML==6.0.4
+chromadb==1.5.9
+streamlit
+pymupdf==2.1
