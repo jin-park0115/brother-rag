@@ -23,10 +23,16 @@ def interleave(candidates):
     groups = {}
     for c in candidates:
         groups.setdefault(c.get("target_model"), []).append(c)
-    return [c for c in chain.from_iterable(zip_longest(*groups.values())) if c]
+    out, seen = [], set()
+    for c in chain.from_iterable(zip_longest(*groups.values())):
+        # 두 모델 검색에 같은 청크가 함께 잡히면 한 번만 (같은 청크가 5칸 중 2칸을 차지하던 문제)
+        if c and c.get("chunk_id") not in seen:
+            seen.add(c.get("chunk_id"))
+            out.append(c)
+    return out
 
 
-def answer_question(question: str, mode: str = "vector", with_hits: bool = False) -> dict:
+def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False) -> dict:
     r = retrieve(question, mode=mode, top_k=5)
     hits = interleave(r["candidates"])
     debug = {"retrieval_status": r["status"], "reason": r.get("reason"), "target_models": r.get("target_models"),

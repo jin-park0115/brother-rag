@@ -1,1 +1,3 @@
 method,chunk_size,overlap,n_chunks,avg_len,hit@5,recall@5,table_footnote_check,notes
+baseline_page_v1,1 page,0,1083,707,,,각주 연결 없음·사양표 5천 자 이상 한 덩어리,C 임시본 (src/baseline_chunks.py) · 청크 수는 C 보고값 / 평균 길이는 A 재계산
+structure_800_specrows_v1.3,800 chars (page 내) + 사양표 행 단위,1 line,1774,430,,,각주 연결·사양표 216행(행별 row_models)·여러 줄 각주,A src/chunking.py + src/spec_rows.py · 잉크젯 457p·레이저 623p는 표 인식 실패로 800자 청크 유지 · hit@5는 B 재색인 후 기록

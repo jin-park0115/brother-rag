@@ -26,6 +26,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tag", required=True)
     ap.add_argument("--questions", default="evaluation/dev_questions.jsonl")
+    ap.add_argument("--mode", default="hybrid", choices=["vector", "hybrid"])
     args = ap.parse_args()
 
     qs = [json.loads(l) for l in open(ROOT / args.questions, encoding="utf-8") if l.strip()]
@@ -33,7 +34,7 @@ def main():
     rows = []
     for q in qs:
         t = time.perf_counter()
-        r = answer_question(q["question"])
+        r = answer_question(q["question"], mode=args.mode)
         ms = int((time.perf_counter() - t) * 1000)
         pages = {(e["document_id"], e["pdf_page"]) for e in r["evidence"]}
         gold = {(q["source_document"], p) for p in q["source_pdf_pages"]}

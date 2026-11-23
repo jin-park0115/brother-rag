@@ -2,6 +2,7 @@
 
 from src.model_router import extract_models
 from src.vector_search import vector_search
+from src.hybrid_search import hybrid_search
 
 
 def retrieve(query, target_models=None, mode="vector", top_k=5):
@@ -17,7 +18,7 @@ def retrieve(query, target_models=None, mode="vector", top_k=5):
     }
 
     # 아직 Vector 검색만 구현됨
-    if mode != "vector":
+    if mode not in ("vector", "hybrid"):
         result["status"] = "retrieval_error"
         result["reason"] = "unsupported_retrieval_mode"
         return result
@@ -46,7 +47,7 @@ def retrieve(query, target_models=None, mode="vector", top_k=5):
     # 모델명 없음·모호한 코드는 되물을 수 없으니(질문 1회) 거부하지 않고 모델 필터 없이 검색
     if routing_status in ("missing_model", "ambiguous_model"):
         try:
-            result["candidates"] = vector_search(question=query, target_models=None, top_k=top_k)
+            result["candidates"] = (hybrid_search if mode == "hybrid" else vector_search)(question=query, target_models=None, top_k=top_k)
         except Exception as exc:
             result["status"] = "retrieval_error"
             result["reason"] = type(exc).__name__
@@ -82,7 +83,7 @@ def retrieve(query, target_models=None, mode="vector", top_k=5):
     # 2. 모델별 독립 검색
     try:
         for model in detected_models:
-            candidates = vector_search(
+            candidates = (hybrid_search if mode == "hybrid" else vector_search)(
                 question=query,
                 target_models=[model],
                 top_k=top_k,

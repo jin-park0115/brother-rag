@@ -19,7 +19,7 @@ COLLECTION_NAME = os.getenv("CHROMA_COLLECTION", "brother_vector_v1")
 load_dotenv(ROOT / ".env")
 
 CATALOG = json.loads((ROOT / "config/model_catalog.json").read_text(encoding="utf-8"))
-META_SCHEMA = "v2_model_flags"  # 메타데이터 구조가 바뀌면 올림 → 인덱스 자동 재생성
+META_SCHEMA = "v3_row_model_flags"  # 메타데이터 구조가 바뀌면 올림 → 인덱스 자동 재생성
 
 MODEL = os.getenv(
     "OPENAI_EMBEDDING_MODEL",
@@ -115,6 +115,11 @@ def main():
     metadatas = []
 
     for chunk in chunks:
+        is_table = chunk.get("chunk_type") == "table_row"
+        row_models = chunk.get("row_models")
+        if is_table and not isinstance(row_models, list):
+            raise ValueError("Missing row_models: " + chunk["chunk_id"])
+        effective_models = chunk["applicable_models"]
         metadatas.append({
             "document_id": chunk["document_id"],
             "chunk_id": chunk["chunk_id"],
@@ -126,12 +131,16 @@ def main():
                 chunk["applicable_models"],
                 ensure_ascii=False,
             ),
+            "row_models": json.dumps(
+                chunk.get("row_models", []), ensure_ascii=False
+            ),
+            "chunk_type": chunk.get("chunk_type", "section"),
             "related_pdf_pages": json.dumps(
                 chunk.get("related_pdf_pages", [])
             ),
             "data_version": chunk.get("data_version", "sample_v1"),
             # 모델별 true/false 키 → Chroma where 필터로 DB에서 바로 거름 (#29 리뷰)
-            **{f"m_{m}": m in chunk["applicable_models"] for m in CATALOG},
+            **{f"m_{m}": m in effective_models for m in CATALOG},
         })
 
     # 6. Chroma에 벡터·본문·메타데이터 저장
