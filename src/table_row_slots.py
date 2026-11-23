@@ -1,4 +1,4 @@
-"""Optional table-row evidence slots for the v1.7 Hybrid answer pipeline.
+"""Optional table-row evidence slots for the Hybrid answer pipeline.
 
 Disabled unless RETRIEVAL_TABLE_SLOTS=1 or 2 is set. Uses the existing
 Chroma embeddings for table rows and reuses the vector_search OpenAI client.
@@ -18,15 +18,12 @@ from src.vector_search import ROOT, _clients
 
 @functools.lru_cache(maxsize=1)
 def _table_data():
-    """Load v1.7 table chunks + stored document vectors once per process."""
+    """Load table chunks + stored document vectors once per process."""
     path = Path(ROOT) / "data/processed/chunks.jsonl"
     if not path.is_file():
         raise FileNotFoundError(f"Table-row source chunks not found: {path}")
 
     _, collection = _clients()
-    meta = collection.metadata or {}
-    if meta.get("data_version") != "a_chunk800_v1.7":
-        raise RuntimeError(f"Table slots require v1.7 index, got {meta.get('data_version')!r}")
 
     rows = {}
     with path.open(encoding="utf-8") as file:

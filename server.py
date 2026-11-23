@@ -6,6 +6,7 @@
 import asyncio
 import json
 import logging
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -31,6 +32,19 @@ except OSError:
 log = logging.getLogger("agent")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 app = FastAPI()
+
+@app.on_event("startup")
+async def _prewarm_table_rows_at_startup():
+    """Preload table-row vectors only when table slots are enabled."""
+    if os.getenv("RETRIEVAL_TABLE_SLOTS", "0") not in ("1", "2"):
+        return
+    try:
+        from src.table_row_slots import prewarm_table_rows
+        await run_in_threadpool(prewarm_table_rows)
+        log.info("table_row_prewarm=ok")
+    except Exception:
+        log.exception("table_row_prewarm=failed; Hybrid fallback available")
+
 
 
 @app.get("/health")
