@@ -46,7 +46,9 @@ def _context(hits):
     blocks = []
     for i, h in enumerate(hits, 1):
         models = ", ".join(h.get("applicable_models") or []) or "명시 없음"
-        blocks.append(f"[{i}] 문서 {h.get('document_id')} · PDF {h.get('source_pdf_page')}쪽 · 적용 모델: {models}\n{h.get('content', '')}")
+        related = h.get("related_pdf_pages") or []
+        link = f" · 연결 페이지(각주·이어지는 표): {', '.join(map(str, related))}쪽" if related else ""
+        blocks.append(f"[{i}] 문서 {h.get('document_id')} · PDF {h.get('source_pdf_page')}쪽{link} · 적용 모델: {models}\n{h.get('content', '')}")
     return "\n\n".join(blocks)
 
 
@@ -59,24 +61,44 @@ def _parse(text):
         return {"answer": text}
 
 
+def _num(n):
+    """인용 번호: 1, "1", "[1]" 모두 인정 (LLM이 문자열로 주는 경우가 많음)."""
+    if isinstance(n, bool):
+        return None
+    if isinstance(n, int):
+        return n
+    if isinstance(n, str) and n.strip().strip("[]").isdigit():
+        return int(n.strip().strip("[]"))
+    return None
+
+
 def to_response(parsed, hits):
-    """LLM 출력 → 규격 v1. 인용 번호를 실제 hit 의 document_id / source_pdf_page 로 바꾼다."""
-    cited, seen = [], set()
-    for n in parsed.get("citations") or []:
-        if isinstance(n, int) and 1 <= n <= len(hits):
-            h = hits[n - 1]
-            key = (h["document_id"], h.get("source_pdf_page"))  # 같은 페이지는 한 번만 (채점은 앞 5개)
-            if key not in seen:
-                seen.add(key)
-                cited.append(h)
-    abstained = bool(parsed.get("abstained")) or not str(parsed.get("answer") or "").strip()
+    """LLM 출력 → 규격 v2. 인용 번호를 실제 hit 의 document_id / source_pdf_page 로 바꾼다."""
+    cited = []
+    for n in map(_num, parsed.get("citations") or []):
+        if n is not None and 1 <= n <= len(hits) and hits[n - 1] not in cited:
+            cited.append(hits[n - 1])
+    answer = str(parsed.get("answer") or "").strip()
+    # "false" 문자열을 bool()로 바꾸면 True가 되는 실수 방지 — 명시적 true만 거부로 본다
+    abstained = parsed.get("abstained") in (True, "true", "True") or not answer
+    if not abstained and not cited and hits:
+        cited = [hits[0]]  # 답했는데 인용이 비면 근거 점수 0 → 검색 1위로 채움 (#27 리뷰)
+
+    evidence, seen = [], set()
+    def add(doc, page, h):
+        if (doc, page) not in seen:  # 같은 페이지는 한 번만 (채점은 앞 5개)
+            seen.add((doc, page))
+            evidence.append({"document_id": doc, "pdf_page": page, "title": h.get("title"),
+                             "section": h.get("section"), "url": None})
+    for h in cited:
+        add(h["document_id"], h.get("source_pdf_page"), h)
+    for h in cited:  # 인용한 청크의 각주·이어지는 표 페이지는 직접 인용 뒤에 붙인다 (#27 리뷰)
+        for p in h.get("related_pdf_pages") or []:
+            if isinstance(p, int):
+                add(h["document_id"], p, h)
     return {
-        "answer": str(parsed.get("answer") or "").strip() or NOT_FOUND,
-        "evidence": [] if abstained else [
-            {"document_id": h["document_id"], "pdf_page": h.get("source_pdf_page"),
-             "title": h.get("title"), "section": h.get("section"), "url": None}
-            for h in cited
-        ],
+        "answer": answer or NOT_FOUND,
+        "evidence": [] if abstained else evidence,
         "abstained": abstained,
         "retrieved_chunk_ids": [h["chunk_id"] for h in hits if h.get("chunk_id")][:20],
     }

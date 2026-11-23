@@ -1,1 +1,5 @@
 question_id,llm,prompt_version,answer_correct,evidence_correct,status,latency_ms,input_tokens,output_tokens,cost,notes
+Q06-fake,gpt-6-luna,v1(11/21),O,O,answered,1600,,,,"가짜 근거 2개(p625). temperature 기본값 1 고정(0 미지원). ""지원 목록에 L2885DW만, L2805DW 없음"""
+Q06-fake,qwen3:8b (Ollama),v1(11/21),O,O,answered,9014,,,,"같은 근거·프롬프트. temperature 0, /no_think. ""지원 목록에 L2805DW 없음"""
+price-fake,gpt-6-luna,v1(11/21),O,-,abstained,1784,,,,"가격 질문 → 거부 정답. temperature 1"
+price-fake,qwen3:8b (Ollama),v1(11/21),O,-,abstained,9374,,,,"가격 질문 → 거부 정답. temperature 0"

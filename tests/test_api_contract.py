@@ -43,7 +43,7 @@ server.answer_question = lambda q: {"answer": "", "evidence": [
     {"document_id": "brother_laser", "pdf_page": 1},
 ] + [{"document_id": "MAN-INKJET-CVT830", "pdf_page": i} for i in range(10)], "retrieved_chunk_ids": list(range(30))}
 d = check(c.post("/agent/invoke", json={"question": "x"}))
-assert d["evidence"][0]["pdf_page"] is None and len(d["retrieved_chunk_ids"]) == 20
+assert d["evidence"][0]["pdf_page"] == 622 and len(d["retrieved_chunk_ids"]) == 20  # "622" → 622 (#26 리뷰)
 
 def boom(q): raise RuntimeError("llm down")
 server.answer_question = boom

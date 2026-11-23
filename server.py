@@ -62,9 +62,11 @@ def sanitize(raw: dict) -> dict:
         if doc not in DOC_IDS:
             continue
         page = e.get("pdf_page")
+        if isinstance(page, str) and page.strip().isdigit():  # "622" → 622 (#26 리뷰: 문자열이면 페이지 점수를 잃음)
+            page = int(page.strip())
         evidence.append({
             "document_id": doc,
-            "pdf_page": page if isinstance(page, int) and not isinstance(page, bool) else None,
+            "pdf_page": page if isinstance(page, int) and not isinstance(page, bool) and page >= 1 else None,
             "title": e.get("title") if isinstance(e.get("title"), str) else None,
             "section": e.get("section") if isinstance(e.get("section"), str) else None,
             "url": None,
