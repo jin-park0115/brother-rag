@@ -1,4 +1,8 @@
 # 의존성은 버전 고정 (pkg==x.y.z). 추가 시 PR에 명시
+fastapi==0.165.0
+uvicorn==0.54.0
+httpx==0.28.1
+pydantic==2.14.4
 streamlit
 python-dotenv
 pyyaml
