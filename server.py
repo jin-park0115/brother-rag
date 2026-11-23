@@ -33,6 +33,17 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 app = FastAPI()
 
 
+@app.on_event("startup")
+def warm_up():
+    """첫 요청 지연 제거: BM25 색인(Kiwi 토큰화)·Chroma·임베딩 클라이언트를 서버 시작 때 미리 준비 (첫 응답 9~11초)."""
+    try:
+        from src.hybrid_search import hybrid_search
+        hybrid_search("프린터 사양", top_k=1)
+        log.info("warm-up done")
+    except Exception as exc:  # 준비 실패해도 서버는 뜬다 (첫 요청 때 다시 준비됨)
+        log.warning("warm-up failed: %s", type(exc).__name__)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
