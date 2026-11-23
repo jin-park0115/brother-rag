@@ -35,8 +35,23 @@ def interleave(candidates):
 def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False) -> dict:
     r = retrieve(question, mode=mode, top_k=5)
     hits = interleave(r["candidates"])
+    # Opt-in only: default Hybrid behavior and all other retrieval modes unchanged.
+    table_slots = os.getenv("RETRIEVAL_TABLE_SLOTS", "0")
+    table_slot_error = None
+    if mode == "hybrid" and table_slots in ("1", "2") and r["status"] == "retrieved":
+        try:
+            from src.table_row_slots import apply_table_slots
+            hits = apply_table_slots(question, r.get("target_models") or [], hits, int(table_slots))
+        except Exception as exc:
+            # Never break normal answering if the optional table search fails.
+            import logging
+            logging.getLogger(__name__).warning("Table-row retrieval failed; keeping Hybrid hits", exc_info=True)
+            table_slot_error = type(exc).__name__
     debug = {"retrieval_status": r["status"], "reason": r.get("reason"), "target_models": r.get("target_models"),
              "candidates": [[h.get("chunk_id"), h.get("source_pdf_page"), round(float(h.get("score", 0)), 4)] for h in hits]}
+    if table_slots in ("1", "2") and mode == "hybrid":
+        debug["table_slots_requested"] = int(table_slots)
+        debug["table_slots_fallback_error"] = table_slot_error
     if with_hits:  # Streamlit 화면에서 후보 원문까지 보여줄 때만 (로그엔 안 넣음)
         debug["hits"] = hits
     if r["status"] == "unsupported_model":
