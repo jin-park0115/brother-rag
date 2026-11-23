@@ -455,6 +455,24 @@ def add_scope_lines(chunks, doc_targets):
     '목록에 없는 대상 모델'은 같은 항목의 모든 행(예: 단면 인쇄 28/30/34ppm 묶음)을 합쳐서 계산한다
     → 일부 행만 검색돼도 '목록에 없음'으로 잘못 답하지 않게."""
     rows = [c for c in chunks if c.get("chunk_type") == "table_row"]
+    # v1.7: 쪽 끝에서 잘린 항목 이름의 모델 목록('수동 급지 슬롯 (DCP-T530DW/ … DCP-T536DW/')을
+    # 다음 쪽에서 완성된 같은 항목 이름('… DCP-T735DW)')으로 채운다 → 459p 행이 '구분 없음'으로 나오던 문제
+    for c in rows:
+        lab = c["_item"][1]
+        if lab.count("(") <= lab.count(")"):
+            continue
+        cut = lab.rfind("(")
+        head, part = lab[:cut], re.sub(r"\s+", "", lab[cut:].split(" > ")[0])
+        for o in rows:
+            ol = o["_item"][1]
+            if o is c or not ol.startswith(head) or ol.count("(") != ol.count(")"):
+                continue
+            full = ol[cut:ol.find(")", cut) + 1]
+            if re.sub(r"\s+", "", full).startswith(part):
+                models = set(MODEL_RE.findall(full))
+                c["row_models"] = [m for m in c["row_models"] if m in models]
+                c["_restricted"] = True
+                break
     union = {}
     for c in rows:
         union.setdefault(c["_item"], set()).update(c["row_models"])
