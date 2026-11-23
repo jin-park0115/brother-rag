@@ -1,0 +1,37 @@
+{
+  "catalog_version": "v1",
+  "note": "model_catalog.json(대상 10개 코드 리스트)의 보조 정보. 라우터는 model_catalog.json만 읽음",
+  "document_of": {
+    "DCP-T530DW": "MAN-INKJET-CVT830",
+    "DCP-T730DW": "MAN-INKJET-CVT830",
+    "DCP-T830DW": "MAN-INKJET-CVT830",
+    "DCP-T835DW": "MAN-INKJET-CVT830",
+    "MFC-T930DW": "MAN-INKJET-CVT830",
+    "HL-L2464DW": "MAN-LASER-CVL2508",
+    "DCP-L2605DW": "MAN-LASER-CVL2508",
+    "DCP-L2640DW": "MAN-LASER-CVL2508",
+    "MFC-L2805DW": "MAN-LASER-CVL2508",
+    "MFC-L2885DW": "MAN-LASER-CVL2508"
+  },
+  "out_of_scope_models": {
+    "MAN-INKJET-CVT830": [
+      "DCP-T535DW",
+      "DCP-T536DW",
+      "DCP-T735DW",
+      "MFC-T935DW"
+    ],
+    "MAN-LASER-CVL2508": [
+      "HL-L2480DW",
+      "DCP-L2680DW",
+      "MFC-L2800DW",
+      "MFC-L2820DW",
+      "MFC-L2880DW",
+      "MFC-L2880DWXL",
+      "MFC-L2920DW"
+    ]
+  },
+  "page_offset": {
+    "MAN-INKJET-CVT830": 6,
+    "MAN-LASER-CVL2508": 7
+  }
+}

@@ -2,7 +2,7 @@
 
 - 샘플 청크: `data/processed/sample_chunks.jsonl` (10개, Git 제외 폴더 → Slack으로 공유)
 - 샘플 질문: `evaluation/a_sample_questions.jsonl` (4개: 답 있음 3 + 근거 없음 1)
-- 모델 기준: `config/model_catalog.json` · PDF 점검: `docs/pdf_extraction_check.md`
+- 모델 기준: `config/model_catalog.json`(대상 10개 코드 리스트, 라우터가 읽음) + `config/model_scope.json`(PDF 소속·범위 밖 모델·쪽수 보정) · PDF 점검: `docs/pdf_extraction_check.md`
 
 ## 1. 청크 필드 설명 (`docs/interfaces.md` 기준 + 제안 필드)
 

@@ -10,7 +10,7 @@
 | MAN-INKJET-CVT830 | 466 | 9개 | DCP-T530DW, DCP-T730DW, DCP-T830DW, DCP-T835DW, MFC-T930DW | +6 (1~6쪽 표지·목차, 466쪽은 쪽번호 없음) |
 | MAN-LASER-CVL2508 | 633 | 12개 | HL-L2464DW, DCP-L2605DW, DCP-L2640DW, MFC-L2805DW, MFC-L2885DW | +7 (1~7쪽 표지·목차, 633쪽은 쪽번호 없음) |
 
-- 범위 밖이지만 헷갈리기 쉬운 모델: MFC-T935DW / DCP-T735DW / MFC-L2800DW / MFC-L2880DW(XL) 등 → `config/model_catalog.json`의 `out_of_scope_models`
+- 범위 밖이지만 헷갈리기 쉬운 모델: MFC-T935DW / DCP-T735DW / MFC-L2800DW / MFC-L2880DW(XL) 등 → `config/model_scope.json`의 `out_of_scope_models`
 - 절 제목 아래 `관련 모델: A/B/C` 줄: 잉크젯 126회, 레이저 226회 → `applicable_models` 자동 추출에 활용 (범위 밖 모델은 제거)
 - 큰 목차 순서는 두 문서 동일: 제품 소개 → 용지 → 인쇄 → 스캔 → 복사 → 팩스 → 네트워크 → 보안 → 모바일 → 문제 해결 → 유지보수 → 제품 설정 → **부록(사양표)**
 
