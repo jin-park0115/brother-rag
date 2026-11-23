@@ -5,7 +5,8 @@
 - 각 청크 맨 앞에 [절 경로]와 '관련 모델:' 줄을 붙인다 (토픽 첫 페이지에서 이어받음).
 - 위첨자: 단위(g/m², mm²)는 ², 그 외 숫자 위첨자는 [각주N]로 표시하고, 각주 원문을 청크 끝에 붙인다.
   각주 정의가 다음 쪽에 있으면(여러 쪽 표) related_pdf_pages에 그 쪽을 넣는다.
-- 표지·목차·마지막 판권 페이지, '관련 정보' 링크 목록, 쪽번호 줄은 버린다.
+- 표지·목차·마지막 판권 페이지, 장·절 첫 페이지의 링크 목록, '관련 정보' 링크 목록, 쪽번호 줄은 버린다.
+- 크기로 자를 때는 절차 번호·글머리 줄 앞에서 자르고, 150자 미만 꼬리 조각은 앞 청크에 합친다.
 - applicable_models: 토픽에 '관련 모델:' 줄이 있으면 그 중 대상 모델만, 없으면 그 PDF의 대상 5개 전체.
 
 실행: python src/chunking.py  → data/processed/chunks.jsonl
@@ -28,7 +29,7 @@ DOCS = list(SCOPE["page_offset"])
 MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
 MAX_CHARS = 800
 OVERLAP_LINES = 1
-DATA_VERSION = "a_chunk800_v1"
+DATA_VERSION = "a_chunk800_v1.1"
 KST = timezone(timedelta(hours=9))
 SKIP_HEADINGS = {"참고", "중요", "관련 정보", "관련 내용:"}
 
@@ -101,23 +102,50 @@ def clean(lines, printed):
     return out
 
 
+STEP_RE = re.compile(r"^(\d{1,2}\.|[a-z]\.|•)(\s|$)")
+MIN_CHARS = 150
+
+
+def _size(group):
+    return sum(len(x[1]) + 1 for x in group)
+
+
 def split(lines, limit):
-    """소제목(사양표의 '팩스 사양' 등)에서 새로 시작, 그 외엔 줄 경계로 limit자 이하 묶음."""
-    groups, cur, size = [], [], 0
+    """소제목(사양표 '팩스 사양', 절차의 모델별 블록)에서 새로 시작하고, 그 외엔 limit자 이하로 묶는다.
+    - 크기 때문에 자를 때는 가능하면 절차 번호(1. / a.)나 글머리(•) 줄 앞에서 자른다 → 단계 중간이 잘리지 않게.
+    - 소제목으로 시작하지 않는 150자 미만 꼬리 조각은 앞 묶음에 합친다.
+    """
+    groups, cur = [], []
     for item in lines:
-        L = len(item[1]) + 1
         if cur and item[2] and not cur[-1][2]:   # 연속된 소제목 줄(두 줄로 넘어간 모델 목록)은 한 덩어리
             groups.append(cur)
-            cur, size = [], 0
-        elif cur and size + L > limit:
-            groups.append(cur)
-            cur = cur[-OVERLAP_LINES:] if OVERLAP_LINES else []
-            size = sum(len(x[1]) + 1 for x in cur)
+            cur = []
+        elif cur and _size(cur) + len(item[1]) + 1 > limit:
+            cut = len(cur)
+            for j in range(len(cur) - 1, 0, -1):     # 뒤에서부터 단계/글머리 시작 줄 찾기
+                if STEP_RE.match(cur[j][1]) and _size(cur[:j]) >= limit * 0.4:
+                    cut = j
+                    break
+            groups.append(cur[:cut])
+            carry = cur[cut:]
+            cur = carry if carry else (cur[-OVERLAP_LINES:] if OVERLAP_LINES else [])
         cur.append(item)
-        size += L
     if cur:
         groups.append(cur)
-    return groups
+    merged = []
+    for g in groups:
+        if merged and not g[0][2] and _size(g) < MIN_CHARS and _size(merged[-1]) + _size(g) <= limit * 1.3:
+            merged[-1] = merged[-1] + g
+        else:
+            merged.append(g)
+    return merged
+
+
+def is_index_page(body):
+    """장·절 첫 페이지의 링크 목록(제목 + '•' + 하위 절 이름만 반복) → 근거가 아니므로 청크에서 뺀다."""
+    texts = [x[1] for x in body]
+    bullets = sum(t == "•" or t.startswith("• ") for t in texts)
+    return len(texts) >= 3 and bullets >= (len(texts) - 1) / 2 and all(len(t) <= 60 for t in texts)
 
 
 def chunk_doc(doc_id):
@@ -150,7 +178,7 @@ def chunk_doc(doc_id):
                 related_line, applicable = "", doc_targets
         printed = pno - off
         body = clean(raw_lines, printed)
-        if sum(len(x[1]) for x in body) < 20:
+        if sum(len(x[1]) for x in body) < 20 or is_index_page(body):
             continue
         for k, grp in enumerate(split(body, MAX_CHARS - len(crumb) - len(related_line) - 30), 1):
             if grp[0][2]:
