@@ -44,7 +44,7 @@ CHROMA_INDEX_DIR=data/indexes/chroma_<이름> CHROMA_COLLECTION=brother_<이름>
 
 | # | 일시 (KST) | Commit SHA | Endpoint | 메모 | 결과 |
 |---|---|---|---|---|---|
-| 1 (Portal #7) | 11/23(월) 16:26 | `9a64ae6` (main, #33·#34 머지 — Hybrid BM25+Vector · A v1.6 잉크젯 + C 레이저 v3, 색인 `brother_v16`) | `http://10.2.160.103:8001` | 로컬 공식 DEV 10: 10/10, 근거 7/8 | 자동 평가 완료 · 검토 대기 · 요청 37건 모두 HTTP 200 (답변 34 · 거부 3), 최대 10.2초 · 77,469 tokens |
+| 1 (Portal #7) | 11/23(월) 16:26 | `9a64ae6` (main, #33·#34 머지 — Hybrid BM25+Vector · A v1.6 잉크젯 + C 레이저 v3, 색인 `brother_v16`) | `http://10.2.160.103:8001` | 로컬 공식 DEV 10: 10/10, 근거 7/8 | ✅ **확정 92.42 (일일 1위)** · Answer 89.2% · Evidence 100% · Hit@5 100% · Abstention 96.7% · False Answer 25.0% · P95 5,781ms · 요청 37건 모두 HTTP 200 (답변 34 · 거부 3), 최대 10.2초 · 77,469 tokens |
 
 규칙 요약 (공지 621·698): 하루 2회(09:00~22:00), **11/23은 첫 제출만 점수 반영**, 11/24~29는 그날 최고점, 미제출일 0점. 제출 시 main의 40자리 SHA = 실행 중 서버 코드. 결과 나올 때까지 서버·PC 켜두기.
 
