@@ -10,6 +10,7 @@ Portal 사전 테스트(Preflight)와 공식 제출 기록. **제출할 때마�
 | 1 | 11/21(토) 15:29 | 집 · cloudflared 임시 터널 `https://…trycloudflare.com` | `feature/api-server` (항상 거부하는 껍데기) | v1 | ✅ 7/7 PASS | /health 47ms · invoke 63ms |
 | 2 | 11/23(월) 09:02 | 교실 KANT_16F Wi-Fi · `http://10.2.160.103:8001` | 같은 껍데기 | v2 | ✅ PASS + ⚠️ 경고 2 | /health 62ms · invoke 47ms · ⚠️ `MODEL_NOT_REPORTED` · ⚠️ `USAGE_REQUIRED` |
 | 3 | 11/23(월) 09:10 | 교실 · `http://10.2.160.103:8001` | PR #29 `integrate/day1-baseline` (청크+검색+gpt-6-luna) | v2 | ✅ **9/9 PASS** | /health 266ms · invoke 5,203ms · 생성 gpt-6-luna ✓ · 임베딩 text-embedding-3-small ✓ · usage 1,619+400=2,019 ✓ |
+| 4 | 11/23(월) 오후 | 교실 Wi-Fi · `http://10.2.160.103:8001` | `integrate/day2` 344bc77 (A v1.5 잉크젯 + C 레이저 v3 + 프롬프트 v1.3), 색인 `chroma_v15b` 1,671청크 | v2 | ✅ **9/9 PASS** | /health 62ms · invoke 3,578ms · usage 1,533+133=1,666 ✓ · cache_hit 포함 |
 
 사전 테스트 9개 항목 (11/23 기준): Endpoint 확인 · GET /health · POST /agent/invoke · 응답 크기 64KiB · JSON 형식 · API 계약 v2 · 공식 모델(생성·Embedding) · Token usage · 시간 제한 60초
 
@@ -21,6 +22,17 @@ Portal 사전 테스트(Preflight)와 공식 제출 기록. **제출할 때마�
 | 교실 IP로 Portal 접속 안 될 수 있음 | Windows 방화벽에 8001 인바운드 규칙 없음 | 관리자 PowerShell로 `brother-rag 8001` 인바운드 허용 규칙 추가 (대회 끝나면 삭제) |
 | 모델·usage 경고 (2번) | v2 규격: 응답에 `usage` 필요, 11/24 09:00부터 **없으면 FAIL** | PR #29에서 `usage` 추가 → 3번에서 PASS |
 | Windows `curl`로 한글 질문 보내면 서버가 빈 질문으로 받음 | 터미널 인코딩(cp949)이 UTF-8 JSON을 깨뜨림 (서버 문제 아님) | 로컬 테스트는 Python `httpx`로 보내기 |
+
+### 서버 교체 순서 (청크·코드가 바뀔 때)
+```bash
+git checkout main && git pull
+python src/laser_chunking.py      # C 레이저 → data/processed/chunks_laser.jsonl
+python src/chunking.py            # A 잉크젯 + 레이저 합치기 → data/processed/chunks.jsonl
+# build_index는 data_version을 첫 청크(잉크젯)만 봐서 레이저만 바뀌면 건너뜀 → 컬렉션 이름을 새로
+CHROMA_INDEX_DIR=data/indexes/chroma_<이름> CHROMA_COLLECTION=brother_<이름> python src/build_index.py
+CHROMA_INDEX_DIR=data/indexes/chroma_<이름> CHROMA_COLLECTION=brother_<이름> uvicorn server:app --host 0.0.0.0 --port 8001
+```
+→ Portal [사전 테스트] → 공식 제출 (Commit SHA = 지금 실행 중인 main 커밋, `logs/agent_runs.jsonl`의 `commit`으로 확인)
 
 ### 다시 실행해야 하는 때
 - **11/24(화) 09:00 이후** — 그 전 PASS는 만료 (usage 필수 검증 시작)
