@@ -237,20 +237,23 @@ def fact_chunk(f, k, crumb):
         "content": content,
         # 적용 모델 = 레이저 대상 5개 전체: '목록에 없음' 질문(예: L2605DW ADF)도 이 사실을 찾을 수 있게
         "applicable_models": list(LASER),
-        "fact_models": rows_targets,  # 그 행이 실제로 적용되는 대상 모델
+        "row_models": rows_targets,  # 그 행이 실제로 적용되는 대상 모델 (A의 spec_rows.py와 같은 필드명)
         "source_pdf_page": f["page"],
         "printed_page": f["page"] - A.SCOPE["page_offset"][DOC],
         "related_pdf_pages": [],
         "source_url": A.URLS.get(DOC),
         "version": A.VERSIONS.get(DOC),
         "data_version": DATA_VERSION,
-        "chunk_type": "spec_fact",
+        "chunk_type": "table_row",  # A의 spec_rows.py와 같은 값
     }
 
 
 def build():
     A.TARGETS = TARGETS  # A 모듈은 리스트 형식 카탈로그를 기대 — 파일 형식과 무관하게 맞춰 준다
     base = A.chunk_doc(DOC)
+    # A v1.3부터 chunk_doc()이 사양표 행(table_row)도 만든다 → 레이저 사양표 행은 이 파일(C)이 맡으므로 A 것은 빼서 중복 방지
+    a_rows = [c for c in base if c.get("chunk_type") == "table_row"]
+    base = [c for c in base if c.get("chunk_type") != "table_row"]
     kept = [c for c in base if c["applicable_models"]]
     for c in kept:
         c["data_version"] = DATA_VERSION
@@ -263,7 +266,7 @@ def build():
         if f["values"] and any(m in LASER for m in f["models"]):  # 대상 모델이 하나도 없는 행은 버림
             k += 1
             facts.append(fact_chunk(f, k, "부록 > 사양"))
-    report = {"base_chunks": len(base), "dropped_no_target": len(base) - len(kept),
+    report = {"base_chunks": len(base), "replaced_a_table_rows": len(a_rows), "dropped_no_target": len(base) - len(kept),
               "section_chunks": len(kept), "spec_facts": len(facts)}
     return kept + facts, report
 
