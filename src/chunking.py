@@ -8,6 +8,8 @@
 - 표지·목차·마지막 판권 페이지, 장·절 첫 페이지의 링크 목록, '관련 정보' 링크 목록, 쪽번호 줄은 버린다.
 - 크기로 자를 때는 절차 번호·글머리 줄 앞에서 자르고, 150자 미만 꼬리 조각은 앞 청크에 합친다.
 - applicable_models: 토픽에 '관련 모델:' 줄이 있으면 그 중 대상 모델만, 없으면 그 PDF의 대상 5개 전체.
+- 부록 사양표는 src/spec_rows.py로 행 단위 청크(chunk_type=table_row). 행별 적용 모델은 row_models에 기록하고,
+  applicable_models는 문서 단위로 둔다 (필터가 '지원 목록에 없음' 근거를 지우지 않게).
 
 실행: python src/chunking.py  → data/processed/chunks.jsonl
 """
@@ -19,6 +21,11 @@ from pathlib import Path
 
 import pymupdf
 
+try:
+    from src.spec_rows import table_rows, section_scope
+except ImportError:  # python src/chunking.py 로 실행할 때
+    from spec_rows import table_rows, section_scope
+
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = json.loads((ROOT / "config/model_catalog.json").read_text(encoding="utf-8"))
 SCOPE = json.loads((ROOT / "config/model_scope.json").read_text(encoding="utf-8"))
@@ -29,42 +36,62 @@ DOCS = list(SCOPE["page_offset"])
 MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
 MAX_CHARS = 800
 OVERLAP_LINES = 1
-DATA_VERSION = "a_chunk800_v1.1"
+DATA_VERSION = "a_chunk800_v1.3"
 KST = timezone(timedelta(hours=9))
 SKIP_HEADINGS = {"참고", "중요", "관련 정보", "관련 내용:"}
+
+
+def span_text(span):
+    """글자 좌표로 span 글자를 잇는다. 표의 칸 사이(글자 간격 > 4pt)에는 공백을 넣는다.
+    (예: '최대 용지 용량일반 용지' → '최대 용지 용량 일반 용지')"""
+    out, prev = "", None
+    for ch in span.get("chars", []):
+        c = ch["c"]
+        if prev is not None and ch["bbox"][0] - prev > 4 and not out.endswith(" ") and c != " ":
+            out += " "
+        out += c
+        prev = ch["bbox"][2]
+    return out
 
 
 def page_lines(page):
     """span 단위로 읽어 위첨자를 ²/[각주N]로 바꾼 줄 목록과 (줄 y, 각주 표시) 정보를 돌려준다."""
     lines, marks, defs = [], [], []
     pending_def = None
-    for b in page.get_text("dict")["blocks"]:
+    for b in page.get_text("rawdict")["blocks"]:
         for l in b.get("lines", []):
             spans = l["spans"]
+            for s in spans:
+                s["text"] = span_text(s)
             out = ""
             for i, s in enumerate(spans):
                 t = s["text"]
-                if s["flags"] & 1 and t.strip().isdigit():
+                if s["flags"] & 1 and re.fullmatch(r"\d( \d)*", t.strip()):   # 위첨자 숫자 ('4 5'처럼 여러 개 포함)
                     if out.rstrip().endswith(("g/m", "mm", "cm", "m")) and t.strip() in ("2", "3"):
                         out = out.rstrip() + ("²" if t.strip() == "2" else "³")
                     else:
-                        n = int(t.strip())
-                        out = out.rstrip() + f"[각주{n}]"
-                        marks.append((n, l["bbox"][1]))
+                        for n in map(int, t.split()):
+                            out = out.rstrip() + f"[각주{n}]"
+                            marks.append((n, l["bbox"][1]))
                 else:
                     out += t
             out = out.strip()
             if not out:
                 continue
             first = spans[0]["text"].strip()
+            x0, y = l["bbox"][0], l["bbox"][1]
+            is_num = bool(re.fullmatch(r"\d", first)) and not (spans[0]["flags"] & 1) and x0 < 70
             if pending_def is not None:  # 숫자만 있는 각주 줄 다음 줄 = 각주 본문
-                defs.append((pending_def[0], pending_def[1], out))
+                defs.append([pending_def[0], pending_def[1], out, x0, y])
                 pending_def = None
-            if re.fullmatch(r"\d", first) and not (spans[0]["flags"] & 1) and l["bbox"][0] < 70:
+            elif is_num:
                 if len(spans) > 1 and out[len(first):].strip():
-                    defs.append((int(first), l["bbox"][1], out[len(first):].strip()))
+                    defs.append([int(first), y, out[len(first):].strip(), spans[1]["bbox"][0], y])
                 else:
-                    pending_def = (int(first), l["bbox"][1])
+                    pending_def = (int(first), y)
+            elif defs and abs(x0 - defs[-1][3]) < 3 and 0 < y - defs[-1][4] < 16:
+                defs[-1][2] += " " + out          # 두 줄로 넘어간 각주 본문 이어 붙이기
+                defs[-1][4] = y
             size, font = spans[0]["size"], spans[0]["font"]
             # 소제목: Gulim 12.5~12.7pt (사양표 '팩스 사양', 절차의 모델별 블록 'DCP-T530DW/...') 또는 메뉴표 굵은 글씨
             is_sub = (12.4 <= size <= 12.8 and (font.startswith("Gulim") or "Bold" in font)
@@ -86,7 +113,7 @@ def footnote_lookup(pages_info, pidx, n, y):
 
 
 def clean(lines, printed):
-    out, skip = [], False
+    out, skip, jump_cont = [], False, False
     for y, t, sub in lines:
         if t.startswith("Home >"):
             continue
@@ -98,6 +125,11 @@ def clean(lines, printed):
         skip = False
         if printed is not None and t == str(printed):
             continue
+        if t.startswith(">>") or (jump_cont and re.fullmatch(r"[A-Z0-9/\- ]+", t)):
+            # 페이지 안 바로가기 링크 (>> 일반 사양, >> DCP-T530DW/...)와 다음 줄로 넘어간 모델 목록
+            jump_cont = t.endswith("/")
+            continue
+        jump_cont = False
         out.append((y, t, sub))
     return out
 
@@ -154,6 +186,7 @@ def chunk_doc(doc_id):
     doc_targets = [m for m in TARGETS if SCOPE["document_of"][m] == doc_id]
     info = [page_lines(p) for p in pdf]
     crumb, related_line, applicable, sub = "", "", doc_targets, ""
+    spec_carry, spec_scope_carry = [], [None]
     now = datetime.now(KST).isoformat(timespec="seconds")
     chunks = []
     for i, page in enumerate(pdf):
@@ -178,9 +211,35 @@ def chunk_doc(doc_id):
                 related_line, applicable = "", doc_targets
         printed = pno - off
         body = clean(raw_lines, printed)
-        if sum(len(x[1]) for x in body) < 20 or is_index_page(body):
+        rows = []
+        if crumb.startswith("부록 > 사양"):   # 사양표: 표 안 줄은 행 단위 청크로, 표 밖 줄(소제목·참고·각주)은 기존 방식
+            # 소제목별 적용 범위 ('이 기능은 MFC 모델에서 사용할 수 있습니다') → 그 소제목 아래 행에 적용
+            marks_sub = []
+            for y, t, is_sub in raw_lines:
+                if is_sub:
+                    marks_sub.append([y, None])
+                elif marks_sub and marks_sub[-1][1] is None:
+                    sc = section_scope(t, doc_targets)
+                    if sc is not None:
+                        marks_sub[-1][1] = sc
+            def scope_at(y, _m=marks_sub):
+                above = [sc for yy, sc in _m if yy <= y]
+                if above:
+                    return above[-1]
+                return spec_scope_carry[0]
+            rows, rects, spec_carry = table_rows(page, page.get_text("rawdict")["blocks"], doc_targets,
+                                                 spec_carry, scope_at)
+            if marks_sub:
+                spec_scope_carry[0] = marks_sub[-1][1]
+            if not rects:   # 표를 못 찾은 쪽 → 이어받던 항목 이름은 더 이상 믿을 수 없음
+                spec_carry = []
+            body = [x for x in body if x[2] or not any(r[1] - 1 <= x[0] <= r[3] + 1 for r in rects)]
+        if (sum(len(x[1]) for x in body) < 20 or is_index_page(body)) and not rows:
             continue
-        for k, grp in enumerate(split(body, MAX_CHARS - len(crumb) - len(related_line) - 30), 1):
+        k = 0
+        subs_on_page = [(x[0], x[1]) for x in body if x[2]]
+        page_start_sub = sub
+        for grp in split(body, MAX_CHARS - len(crumb) - len(related_line) - 30) if sum(len(x[1]) for x in body) >= 20 else []:
             if grp[0][2]:
                 lead = []
                 for x in grp:
@@ -204,6 +263,9 @@ def chunk_doc(doc_id):
                     notes.append(f"각주{n}{where}: {d}")
                     if j != i and (j + 1) not in related:
                         related.append(j + 1)
+            if len(text.replace(title, "", 1).strip()) < 15:   # 제목만 남은 빈 조각
+                continue
+            k += 1
             content = header + "\n" + text + ("\n" + "\n".join(notes) if notes else "")
             chunks.append({
                 "document_id": doc_id,
@@ -221,6 +283,32 @@ def chunk_doc(doc_id):
                 "collected_at": now,
                 "data_version": DATA_VERSION,
             })
+        for r in rows:   # 사양표 행 청크
+            above = [t for y, t in subs_on_page if y <= r["y"]]
+            rsub = above[-1] if above else page_start_sub
+            path = crumb + (f" > {rsub}" if rsub else "")
+            line = (" > ".join(r["labels"]) + ": " if r["labels"] else "(앞 쪽 표에서 이어지는 값) ") + r["value"]
+            notes, related = [], []
+            for n in sorted({int(x) for x in re.findall(r"\[각주(\d)\]", line)}):
+                j, d = footnote_lookup(info, i, n, r["y"])
+                if d:
+                    notes.append(f"각주{n}" + ("" if j == i else f"(PDF {j + 1}쪽)") + f": {d}")
+                    if j != i and (j + 1) not in related:
+                        related.append(j + 1)
+            k += 1
+            chunks.append({
+                "document_id": doc_id, "chunk_id": f"{doc_id}#p{pno}#{k:02d}", "document_type": "manual",
+                "title": rsub or (crumb.split(">")[-1].strip() if crumb else ""), "section": path or None,
+                "content": f"[{path}]\n{line}" + ("\n" + "\n".join(notes) if notes else ""),
+                # applicable_models는 문서 단위(그 PDF 대상 5개)로 둔다: 모델 필터가 '지원 목록에 없음' 근거 행을
+                # 지워 버리지 않게. 행이 실제로 적용되는 모델은 row_models에 따로 기록 (B 필터·C 프롬프트에서 활용)
+                "applicable_models": doc_targets, "row_models": r["models"],
+                "source_pdf_page": pno, "printed_page": printed,
+                "related_pdf_pages": related, "source_url": URLS.get(doc_id), "version": VERSIONS.get(doc_id),
+                "collected_at": now, "data_version": DATA_VERSION, "chunk_type": "table_row",
+            })
+        if subs_on_page:   # 다음 쪽으로 넘어가는 표의 소제목 이어받기
+            sub = subs_on_page[-1][1]
     return chunks
 
 
@@ -234,7 +322,23 @@ def main(out=ROOT / "data/processed/chunks.jsonl"):
         for c in allc:
             f.write(json.dumps(c, ensure_ascii=False) + "\n")
     lens = sorted(len(c["content"]) for c in allc)
-    print(f"{len(allc)} chunks → {out}  (평균 {sum(lens)//len(lens)}자, 최대 {lens[-1]}자)")
+    meta = {   # B 인계용: 생성 시각·청크 수·스키마 버전 (노션 Day 2)
+        "generated_at": datetime.now(KST).isoformat(timespec="seconds"),
+        "data_version": DATA_VERSION,
+        "schema": "docs/interfaces.md A→B 청크 v1",
+        "chunker": "src/chunking.py",
+        "params": {"max_chars": MAX_CHARS, "overlap_lines": OVERLAP_LINES, "min_tail_chars": MIN_CHARS},
+        "chunk_count": len(allc),
+        "by_document": {d: sum(c["document_id"] == d for c in allc) for d in DOCS},
+        "avg_chars": sum(lens) // len(lens),
+        "max_chars_actual": lens[-1],
+        "under_150_chars": sum(n < 150 for n in lens),
+        "with_related_pdf_pages": sum(bool(c["related_pdf_pages"]) for c in allc),
+        "empty_applicable_models": sum(not c["applicable_models"] for c in allc),
+        "source_sha256": {d["document_id"]: d["sha256"] for d in MANIFEST["documents"]},
+    }
+    out.with_suffix(".meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"{len(allc)} chunks → {out}  (평균 {meta['avg_chars']}자, 최대 {lens[-1]}자) + {out.with_suffix('.meta.json').name}")
 
 
 if __name__ == "__main__":
