@@ -1,0 +1,53 @@
+"""generate 인용 매핑 검사 (LLM 호출 없음). 실행: python tests/test_generate.py
+실제 LLM으로 보려면: python tests/test_generate.py ollama  (또는 openai)
+"""
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.generate import _parse, generate, to_response
+
+HITS = [  # 가짜 검색 결과 (B의 retrieve() 형식). 내용은 노션 Q06 근거 요약
+    {"chunk_id": "MAN-LASER-CVL2508#p625#01", "document_id": "MAN-LASER-CVL2508", "source_pdf_page": 625,
+     "applicable_models": ["MFC-L2805DW", "MFC-L2885DW"], "title": "팩스 사양",
+     "content": "양면 인쇄 수신: 지원 모델 MFC-L2805DW, MFC-L2885DW"},
+    {"chunk_id": "MAN-LASER-CVL2508#p625#02", "document_id": "MAN-LASER-CVL2508", "source_pdf_page": 625,
+     "applicable_models": ["MFC-L2885DW"], "title": "팩스 사양",
+     "content": "ADF 자동 양면 팩스 송신: 지원 모델 MFC-L2885DW"},
+]
+
+# 1) 인용 번호 → 실제 페이지, 범위 밖 번호 무시, 같은 페이지는 한 번만
+r = to_response({"answer": "a", "citations": [2, 2, 9, "1"], "abstained": False}, HITS)
+assert r["evidence"] == [{"document_id": "MAN-LASER-CVL2508", "pdf_page": 625, "title": "팩스 사양", "section": None, "url": None}]
+assert r["retrieved_chunk_ids"] == ["MAN-LASER-CVL2508#p625#01", "MAN-LASER-CVL2508#p625#02"]
+# 1-1) (#27 리뷰) 문자열 번호 "2", "[1]"도 인정
+P = [{**HITS[0], "source_pdf_page": 61, "chunk_id": "a"}, {**HITS[1], "source_pdf_page": 459, "chunk_id": "b"}]
+assert [e["pdf_page"] for e in to_response({"answer": "a", "citations": ["2", "[1]"]}, P)["evidence"]] == [459, 61]
+# 1-2) (#27 리뷰) 답했는데 인용이 비면 검색 1위를 근거로
+assert [e["pdf_page"] for e in to_response({"answer": "a", "citations": []}, P)["evidence"]] == [61]
+# 1-3) "false" 문자열은 거부가 아님
+assert to_response({"answer": "a", "citations": [1], "abstained": "false"}, P)["abstained"] is False
+# 1-4) (#27 리뷰) 인용한 청크의 각주 페이지(related_pdf_pages)는 직접 인용 뒤에 붙임
+F = [{**P[1], "related_pdf_pages": [460, 61]}, P[0]]
+assert [e["pdf_page"] for e in to_response({"answer": "a", "citations": [1, 2]}, F)["evidence"]] == [459, 61, 460]
+# 2) 거부면 evidence 비움, 빈 답은 거부로
+assert to_response({"answer": "x", "citations": [1], "abstained": True}, HITS)["evidence"] == []
+assert to_response({"answer": "", "citations": [1]}, HITS)["abstained"] is True
+# 3) qwen3 <think> 제거 + 앞뒤 잡음 속 JSON 파싱
+assert _parse('<think>음..</think>\n결과: {"answer": "b", "citations": [1]}')["answer"] == "b"
+# 4) 근거 없으면 LLM 안 부르고 거부
+assert generate("가격은?", [])["abstained"] is True
+print("OK")
+
+if len(sys.argv) > 1:
+    q = "MFC-L2805DW는 ADF 자동 양면 팩스 송신이 되나요?"
+    print(json.dumps(generate(q, HITS, llm=sys.argv[1]), ensure_ascii=False, indent=2))
+
+# 5) 캐시 키: 질문 공백·대소문자는 무시, 검색 결과·프롬프트가 바뀌면 다른 키
+from src import cache
+k = cache.key("MFC-L2805DW 전력?", ["a", "b"], "gpt-6-luna", "P", [5])
+assert k == cache.key("  mfc-l2805dw   전력? ", ["a", "b"], "gpt-6-luna", "P", [5])
+assert k != cache.key("MFC-L2805DW 전력?", ["b", "a"], "gpt-6-luna", "P", [5])
+assert k != cache.key("MFC-L2805DW 전력?", ["a", "b"], "gpt-6-luna", "P2", [5])
+print("cache OK")

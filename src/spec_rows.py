@@ -143,5 +143,7 @@ def table_rows(page, raw_blocks, doc_targets, prev_carry=None, scope_at=None):
                 records.append({
                     "labels": labels, "value": piece, "y": row.bbox[1],
                     "models": [m for m in doc_targets if m in scope], "marks": marks,
+                    # 모델 구분이 있는 행인지 (항목·값·소제목 중 어디든 모델 표시가 있으면 True)
+                    "restricted": bool(label_models or models or sec is not None),
                 })
     return records, rects, carry

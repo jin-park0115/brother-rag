@@ -162,7 +162,7 @@ latency·토큰·status는 보낼 필요 없음 (Runner가 측정). 추가 필�
 ### 주소
 - 제출값은 경로 없는 base URL: `http://10.2.x.x:8001` (교실 Wi-Fi KANT_16F, 방화벽 인바운드 허용) 또는 `https://...ngrok-free.app` 등.
 - 불가: localhost / 127.0.0.1 / 0.0.0.0 / 외부인데 http / 22·3389·5432·3306 포트.
-- 서버는 `uvicorn app:app --host 0.0.0.0 --port 8001` 처럼 0.0.0.0 바인딩은 OK.
+- 서버 실행은 **`uvicorn server:app --host 0.0.0.0 --port 8001`** 하나로 통일 (0.0.0.0 바인딩은 OK). `app.py`는 Streamlit 시연 화면(`streamlit run app.py`)이고 채점과 무관.
 - Portal [Agent 설정]에 Endpoint 저장 → [사전 테스트] 전 단계 PASS 확인.
 
 ### 우리 내부 스키마 → 제출 응답 매핑
