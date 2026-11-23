@@ -51,3 +51,10 @@ assert k == cache.key("  mfc-l2805dw   전력? ", ["a", "b"], "gpt-6-luna", "P",
 assert k != cache.key("MFC-L2805DW 전력?", ["b", "a"], "gpt-6-luna", "P", [5])
 assert k != cache.key("MFC-L2805DW 전력?", ["a", "b"], "gpt-6-luna", "P2", [5])
 print("cache OK")
+
+# 6) 두 모델 검색에서 같은 청크는 한 번만 (근거 5칸 낭비 방지)
+from src.pipeline import interleave
+c = [{"chunk_id": "a", "target_model": "X"}, {"chunk_id": "b", "target_model": "X"},
+     {"chunk_id": "a", "target_model": "Y"}, {"chunk_id": "c", "target_model": "Y"}]
+assert [x["chunk_id"] for x in interleave(c)] == ["a", "b", "c"]
+print("interleave OK")
