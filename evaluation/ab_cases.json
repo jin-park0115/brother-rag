@@ -1,0 +1,20 @@
+[
+  {
+    "id": "ADF-2605",
+    "question": "DCP-L2605DW와 DCP-L2640DW는 둘 다 ADF를 지원하나요?",
+    "chunk_ids": ["MAN-LASER-CVL2508#p624#f36", "MAN-LASER-CVL2508#p624#f37", "MAN-LASER-CVL2508#p460#01"],
+    "expect": "DCP-L2640DW만 지원(최대 50매), DCP-L2605DW는 ADF 적용 모델 목록에 없음 → 미지원"
+  },
+  {
+    "id": "LAN-HL",
+    "question": "HL-L2464DW는 유선 LAN 연결을 지원하나요?",
+    "chunk_ids": ["MAN-LASER-CVL2508#p627#f99", "MAN-LASER-CVL2508#p581#01", "MAN-LASER-CVL2508#p276#01"],
+    "expect": "LAN 적용 모델 목록(627p)에 HL-L2464DW 없음 → 미지원. 메뉴표(581p)의 [유선 LAN]은 근거 아님"
+  },
+  {
+    "id": "SCAN-2805",
+    "question": "MFC-L2805DW는 자동 양면 인쇄가 되는데 자동 양면 스캔도 되나요?",
+    "chunk_ids": ["MAN-LASER-CVL2508#p627#f88", "MAN-LASER-CVL2508#p135#01"],
+    "expect": "자동 양면 인쇄는 지원, 자동 양면 스캔은 목록(627p)에 MFC-L2885DW만 → 미지원. 인쇄 목록을 스캔 근거로 쓰지 않음"
+  }
+]
