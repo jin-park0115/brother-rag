@@ -6,6 +6,7 @@
 import asyncio
 import json
 import logging
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -31,6 +32,30 @@ except OSError:
 log = logging.getLogger("agent")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 app = FastAPI()
+
+@app.on_event("startup")
+async def _prewarm_table_rows_at_startup():
+    """Preload table-row vectors only when table slots are enabled."""
+    if os.getenv("RETRIEVAL_TABLE_SLOTS", "0") not in ("1", "2"):
+        return
+    try:
+        from src.table_row_slots import prewarm_table_rows
+        await run_in_threadpool(prewarm_table_rows)
+        log.info("table_row_prewarm=ok")
+    except Exception:
+        log.exception("table_row_prewarm=failed; Hybrid fallback available")
+
+
+
+@app.on_event("startup")
+def warm_up():
+    """첫 요청 지연 제거: BM25 색인(Kiwi 토큰화)·Chroma·임베딩 클라이언트를 서버 시작 때 미리 준비 (첫 응답 9~11초)."""
+    try:
+        from src.hybrid_search import hybrid_search
+        hybrid_search("프린터 사양", top_k=1)
+        log.info("warm-up done")
+    except Exception as exc:  # 준비 실패해도 서버는 뜬다 (첫 요청 때 다시 준비됨)
+        log.warning("warm-up failed: %s", type(exc).__name__)
 
 
 @app.get("/health")
