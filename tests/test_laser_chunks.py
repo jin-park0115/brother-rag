@@ -61,3 +61,10 @@ for page in pdf:
             break
 
 print("OK", report)
+
+# 5) '목록에 없음'은 항목 전체 기준 — 여러 행으로 나뉜 항목(단면 속도)에선 아무 행에도 쓰지 않음 (Q10 오답 원인)
+for f in facts:
+    if f["source_pdf_page"] == 627 and "단면 인쇄" in f["title"]:
+        assert "목록에 없는" not in f["content"], f["content"]
+assert "목록에 없는 대상 레이저 모델: HL-L2464DW" in fact(627, "LAN", "10Base-T")["content"]  # LAN은 항목 전체에 HL 없음
+print("OK 목록에 없음 = 항목 기준")

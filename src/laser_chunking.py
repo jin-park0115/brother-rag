@@ -217,16 +217,22 @@ def spec_facts(pdf, pages):
     return facts
 
 
-def fact_chunk(f, k, crumb):
+def fact_chunk(f, k, crumb, item_models):
+    """item_models = 같은 항목(절+항목 이름)의 모든 행에 나온 모델. '목록에 없음'은 행이 아니라 **항목 전체** 기준.
+    (예: 단면 인쇄 속도는 28/30/34ppm 세 행으로 나뉘어 5개 모델이 다 있음 → 어느 행에도 '목록에 없음'을 쓰면 안 됨)"""
     rows_targets = [m for m in LASER if m in f["models"]]
-    missing = [m for m in LASER if m not in f["models"]]
+    missing = [m for m in LASER if m not in item_models]
     item = f["item"]
     path = f"{crumb} > {f['section']}" + (f" > {item}" if item else "")
     if f.get("common"):  # 모델 목록 없는 행 = 표 전체 공통
         scope = "이 항목은 모델 구분 없이 표기됨 (이 설명서의 레이저 대상 모델 공통)\n"
-    else:
-        scope = (f"이 항목의 적용 모델(대상 모델 중): {', '.join(rows_targets)}\n"
-                 f"이 항목의 적용 모델 목록에 없는 대상 레이저 모델: {', '.join(missing) or '없음'}\n")
+    elif missing:
+        scope = (f"이 값의 적용 모델(대상 모델 중): {', '.join(rows_targets)}\n"
+                 f"이 항목의 적용 모델 목록에 없는 대상 레이저 모델: {', '.join(missing)}\n")
+    else:  # 다른 모델은 같은 항목의 다른 행에 다른 값으로 있음
+        others = [m for m in LASER if m not in rows_targets]
+        scope = (f"이 값의 적용 모델(대상 모델 중): {', '.join(rows_targets)}\n"
+                 + (f"({', '.join(others)}의 값은 같은 항목의 다른 행에 따로 기재)\n" if others else ""))
     content = f"[{path}]\n" + scope + "\n".join(f["values"])
     return {
         "document_id": DOC,
@@ -259,13 +265,17 @@ def build():
         c["data_version"] = DATA_VERSION
         c.setdefault("chunk_type", "section")
     pdf = pymupdf.open(ROOT / f"data/raw/{DOC}.pdf")
+    raw = spec_facts(pdf, SPEC_PAGES)
+    item_models = {}  # (절, 항목) → 그 항목의 모든 행에 나온 모델
+    for f in raw:
+        item_models.setdefault((f["section"], f["item"]), set()).update(f["models"])
     facts, k = [], 0
-    for f in spec_facts(pdf, SPEC_PAGES):
+    for f in raw:
         if any(v.startswith("*") for v in f["values"]) or f["values"] == ["단위: mm"]:
             continue  # 크기(치수)는 그림 속 *, **, *** 표시와 함께 봐야 해서 사실로는 안 만듦 (절 청크에 원문 있음)
         if f["values"] and any(m in LASER for m in f["models"]):  # 대상 모델이 하나도 없는 행은 버림
             k += 1
-            facts.append(fact_chunk(f, k, "부록 > 사양"))
+            facts.append(fact_chunk(f, k, "부록 > 사양", item_models[(f["section"], f["item"])]))
     report = {"base_chunks": len(base), "replaced_a_table_rows": len(a_rows), "dropped_no_target": len(base) - len(kept),
               "section_chunks": len(kept), "spec_facts": len(facts)}
     return kept + facts, report
