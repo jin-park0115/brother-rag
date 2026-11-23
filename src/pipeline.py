@@ -32,7 +32,7 @@ def interleave(candidates):
     return out
 
 
-def answer_question(question: str, mode: str = "vector", with_hits: bool = False) -> dict:
+def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False) -> dict:
     r = retrieve(question, mode=mode, top_k=5)
     hits = interleave(r["candidates"])
     debug = {"retrieval_status": r["status"], "reason": r.get("reason"), "target_models": r.get("target_models"),
