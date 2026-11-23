@@ -1,4 +1,4 @@
-﻿"""Optional rule-based retrieval routing.
+"""Optional rule-based retrieval routing.
 
 The original retrieve() baseline is unchanged.
 """

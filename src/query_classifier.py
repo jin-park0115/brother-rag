@@ -1,4 +1,4 @@
-﻿"""Experimental rule-based query classification.
+"""Experimental rule-based query classification.
 
 This module does not change the existing retrieval baseline.
 """

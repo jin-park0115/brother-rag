@@ -1,4 +1,4 @@
-﻿"""Hybrid retrieval: Vector + BM25 with Reciprocal Rank Fusion."""
+"""Hybrid retrieval: Vector + BM25 with Reciprocal Rank Fusion."""
 
 from src.vector_search import vector_search
 from src.bm25_search import bm25_search

@@ -119,7 +119,7 @@ def main():
         row_models = chunk.get("row_models")
         if is_table and not isinstance(row_models, list):
             raise ValueError("Missing row_models: " + chunk["chunk_id"])
-        effective_models = row_models if is_table else chunk["applicable_models"]
+        effective_models = chunk["applicable_models"]
         metadatas.append({
             "document_id": chunk["document_id"],
             "chunk_id": chunk["chunk_id"],

@@ -32,7 +32,7 @@ def _tokenize(text, kiwi):
     return [
         token.form.lower()
         for token in kiwi.tokenize(text)
-        if token.tag not in {"SF", "SP", "SS", "SE", "SO", "SW"}
+        if token.tag.startswith("NN") or token.tag in {"SL", "SN", "XR", "VV", "VA"}
     ]
 
 
@@ -99,7 +99,7 @@ def bm25_search(question, target_models=None, top_k=5):
         meta = metadatas[i]
         applicable = _models(meta.get("applicable_models", "[]"))
         row_models = _models(meta.get("row_models", "[]"))
-        effective_models = row_models if row_models else applicable
+        effective_models = applicable
 
         if target_models is not None and not any(
             model in effective_models for model in target_models
