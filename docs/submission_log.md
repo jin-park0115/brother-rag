@@ -11,6 +11,7 @@ Portal 사전 테스트(Preflight)와 공식 제출 기록. **제출할 때마�
 | 2 | 11/23(월) 09:02 | 교실 KANT_16F Wi-Fi · `http://10.2.160.103:8001` | 같은 껍데기 | v2 | ✅ PASS + ⚠️ 경고 2 | /health 62ms · invoke 47ms · ⚠️ `MODEL_NOT_REPORTED` · ⚠️ `USAGE_REQUIRED` |
 | 3 | 11/23(월) 09:10 | 교실 · `http://10.2.160.103:8001` | PR #29 `integrate/day1-baseline` (청크+검색+gpt-6-luna) | v2 | ✅ **9/9 PASS** | /health 266ms · invoke 5,203ms · 생성 gpt-6-luna ✓ · 임베딩 text-embedding-3-small ✓ · usage 1,619+400=2,019 ✓ |
 | 4 | 11/23(월) 오후 | 교실 Wi-Fi · `http://10.2.160.103:8001` | `integrate/day2` 344bc77 (A v1.5 잉크젯 + C 레이저 v3 + 프롬프트 v1.3), 색인 `chroma_v15b` 1,671청크 | v2 | ✅ **9/9 PASS** | /health 62ms · invoke 3,578ms · usage 1,533+133=1,666 ✓ · cache_hit 포함 |
+| 5 | 11/23(월) 16:1x | 교실 Wi-Fi · `http://10.2.160.103:8001` | `integrate/day2` 1778d9b (#34 Hybrid BM25+Vector 기본 · A v1.6 잉크젯 + C 레이저 v3), 색인 `brother_v16` 1,671청크 | v2 | ✅ **9/9 PASS** | /health 141ms · invoke 609ms (DEV-01 캐시 적중 → usage 0) · 로컬 DEV 10 서버 실행 10/10, 근거 7/8 |
 
 사전 테스트 9개 항목 (11/23 기준): Endpoint 확인 · GET /health · POST /agent/invoke · 응답 크기 64KiB · JSON 형식 · API 계약 v2 · 공식 모델(생성·Embedding) · Token usage · 시간 제한 60초
 
