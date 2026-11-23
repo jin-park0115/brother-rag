@@ -39,7 +39,7 @@ DOCS = list(SCOPE["page_offset"])
 MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
 MAX_CHARS = 800
 OVERLAP_LINES = 1
-DATA_VERSION = "a_chunk800_v1.4"
+DATA_VERSION = "a_chunk800_v1.5"
 KST = timezone(timedelta(hours=9))
 A_DOCS = ["MAN-INKJET-CVT830"]          # A 담당 (노션 Day 2): 잉크젯. 레이저는 C의 src/laser_chunking.py
 SPEC_ROW_DOCS = {"MAN-INKJET-CVT830"}   # 사양표 행 청크는 잉크젯만 (레이저 사양표는 C가 spec_fact로 만듦 → 중복 방지)
@@ -290,6 +290,8 @@ def chunk_doc(doc_id):
                 "data_version": DATA_VERSION,
             })
         for r in rows:   # 사양표 행 청크
+            if r["restricted"] and not r["models"]:
+                continue   # 대상 외 모델에만 적용되는 행은 버림 (C 레이저 행과 같은 규칙)
             above = [t for y, t in subs_on_page if y <= r["y"]]
             rsub = above[-1] if above else page_start_sub
             path = crumb + (f" > {rsub}" if rsub else "")
@@ -312,10 +314,36 @@ def chunk_doc(doc_id):
                 "source_pdf_page": pno, "printed_page": printed,
                 "related_pdf_pages": related, "source_url": URLS.get(doc_id), "version": VERSIONS.get(doc_id),
                 "collected_at": now, "data_version": DATA_VERSION, "chunk_type": "table_row",
+                "_item": (rsub, re.sub(r"\[각주\d\]", "", " > ".join(r["labels"]))), "_restricted": r["restricted"],
             })
         if subs_on_page:   # 다음 쪽으로 넘어가는 표의 소제목 이어받기
             sub = subs_on_page[-1][1]
+    add_scope_lines(chunks, doc_targets)
     return chunks
+
+
+FAMILY = {"MAN-INKJET-CVT830": "잉크젯", "MAN-LASER-CVL2508": "레이저"}
+
+
+def add_scope_lines(chunks, doc_targets):
+    """사양표 행 청크 본문에 적용 범위 줄을 넣는다 (LLM이 row_models를 직접 보게 — C 레이저 행과 같은 문구).
+    '목록에 없는 대상 모델'은 같은 항목의 모든 행(예: 단면 인쇄 28/30/34ppm 묶음)을 합쳐서 계산한다
+    → 일부 행만 검색돼도 '목록에 없음'으로 잘못 답하지 않게."""
+    rows = [c for c in chunks if c.get("chunk_type") == "table_row"]
+    union = {}
+    for c in rows:
+        union.setdefault(c["_item"], set()).update(c["row_models"])
+    for c in rows:
+        fam = FAMILY.get(c["document_id"], "")
+        if c["_restricted"]:
+            missing = [m for m in doc_targets if m not in union[c["_item"]]]
+            scope = (f"이 값의 적용 모델(대상 모델 중): {', '.join(c['row_models'])}\n"
+                     f"이 항목의 적용 모델 목록에 없는 대상 {fam} 모델: {', '.join(missing) or '없음'}")
+        else:
+            scope = f"이 항목은 모델 구분 없이 표기됨 (이 설명서의 {fam} 대상 모델 공통)"
+        head, rest = c["content"].split("\n", 1)
+        c["content"] = f"{head}\n{scope}\n{rest}"
+        del c["_item"], c["_restricted"]
 
 
 def check(chunks, label):
