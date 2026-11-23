@@ -33,3 +33,11 @@ print("OK")
 if len(sys.argv) > 1:
     q = "MFC-L2805DW는 ADF 자동 양면 팩스 송신이 되나요?"
     print(json.dumps(generate(q, HITS, llm=sys.argv[1]), ensure_ascii=False, indent=2))
+
+# 5) 캐시 키: 질문 공백·대소문자는 무시, 검색 결과·프롬프트가 바뀌면 다른 키
+from src import cache
+k = cache.key("MFC-L2805DW 전력?", ["a", "b"], "gpt-6-luna", "P", [5])
+assert k == cache.key("  mfc-l2805dw   전력? ", ["a", "b"], "gpt-6-luna", "P", [5])
+assert k != cache.key("MFC-L2805DW 전력?", ["b", "a"], "gpt-6-luna", "P", [5])
+assert k != cache.key("MFC-L2805DW 전력?", ["a", "b"], "gpt-6-luna", "P2", [5])
+print("cache OK")

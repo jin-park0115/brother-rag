@@ -2,7 +2,8 @@
 import os
 from itertools import chain, zip_longest
 
-from src.generate import CFG, generate
+from src import cache
+from src.generate import CFG, SYSTEM, generate
 from src.retriever import retrieve
 
 GEN_MODEL = os.getenv("OPENAI_MODEL", CFG["llms"][CFG["default_llm"]]["model"])
@@ -11,10 +12,11 @@ NOT_FOUND = "제공된 설명서에서 해당 정보를 확인할 수 없습니�
 UNSUPPORTED = "질문하신 모델은 이번 지원 대상 10개 모델(잉크젯 DCP-T530DW/T730DW/T830DW/T835DW, MFC-T930DW, 레이저 HL-L2464DW, DCP-L2605DW/L2640DW, MFC-L2805DW/L2885DW)에 포함되지 않아 설명서 근거로 답변할 수 없습니다."
 
 
-def usage(meta=None):
-    """실제 LLM API usage. LLM을 안 불렀으면 0 (공지 621 13절: 캐시와 같은 취급)."""
+def usage(meta=None, cache_hit=False):
+    """실제 LLM API usage. LLM을 안 불렀으면(캐시 적중·근거 없음) 0 (공지 621 13절)."""
     i, o = (meta or {}).get("input_tokens", 0) or 0, (meta or {}).get("output_tokens", 0) or 0
-    return {"model": GEN_MODEL, "input_tokens": i, "output_tokens": o, "total_tokens": i + o, "embedding_model": EMBED_MODEL}
+    return {"model": GEN_MODEL, "input_tokens": i, "output_tokens": o, "total_tokens": i + o,
+            "embedding_model": EMBED_MODEL, "cache_hit": cache_hit}
 
 
 def interleave(candidates):
@@ -25,16 +27,31 @@ def interleave(candidates):
     return [c for c in chain.from_iterable(zip_longest(*groups.values())) if c]
 
 
-def answer_question(question: str) -> dict:
-    r = retrieve(question, mode="vector", top_k=5)
+def answer_question(question: str, mode: str = "vector", with_hits: bool = False) -> dict:
+    r = retrieve(question, mode=mode, top_k=5)
     hits = interleave(r["candidates"])
+    debug = {"retrieval_status": r["status"], "reason": r.get("reason"), "target_models": r.get("target_models"),
+             "candidates": [[h.get("chunk_id"), h.get("source_pdf_page"), round(float(h.get("score", 0)), 4)] for h in hits]}
+    if with_hits:  # Streamlit 화면에서 후보 원문까지 보여줄 때만 (로그엔 안 넣음)
+        debug["hits"] = hits
     if r["status"] == "unsupported_model":
-        return {"answer": UNSUPPORTED, "evidence": [], "abstained": True, "retrieved_chunk_ids": [], "usage": usage(), "status": "unsupported_model"}
+        return {"answer": UNSUPPORTED, "evidence": [], "abstained": True, "retrieved_chunk_ids": [], "usage": usage(),
+                "status": "unsupported_model", "debug": debug}
     if not hits:
         # 검색 시스템 오류와 "근거 없음"을 로그에서 구분 (응답은 둘 다 거부)
         status = "retrieval_error" if r["status"] == "retrieval_error" else "abstained"
-        return {"answer": NOT_FOUND, "evidence": [], "abstained": True, "retrieved_chunk_ids": [], "usage": usage(), "status": status}
-    out = generate(question, hits, llm=CFG["default_llm"])
-    out["usage"] = usage(out.pop("meta", None))
+        return {"answer": NOT_FOUND, "evidence": [], "abstained": True, "retrieved_chunk_ids": [], "usage": usage(),
+                "status": status, "debug": debug}
+
+    k = cache.key(question, [h.get("chunk_id") for h in hits], GEN_MODEL, SYSTEM,
+                  [CFG["max_context_chunks"], CFG["llms"][CFG["default_llm"]].get("temperature", CFG["temperature"])])
+    out = cache.get(k)
+    if out is not None:
+        out["usage"] = usage(cache_hit=True)
+    else:
+        out = generate(question, hits, llm=CFG["default_llm"])
+        out["usage"] = usage(out.pop("meta", None))
+        cache.put(k, {kk: v for kk, v in out.items() if kk != "usage"})
     out["status"] = "abstained" if out["abstained"] else "answered"
+    out["debug"] = debug
     return out

@@ -48,6 +48,7 @@ def _usage(u) -> dict:
         for k in ("input_tokens", "output_tokens"):
             v = u.get(k)
             out[k] = v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+        out["cache_hit"] = u.get("cache_hit") is True
     out["total_tokens"] = out["input_tokens"] + out["output_tokens"]
     return out
 
@@ -107,8 +108,9 @@ async def invoke(request: Request):
     write_run_log({
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "run_id": RUN_ID, "commit": COMMIT,
         "request_id": request_id, "question": question, "status": status, "latency_ms": latency,
-        "abstained": out["abstained"], "evidence": [[e["document_id"], e["pdf_page"]] for e in out["evidence"]],
-        "retrieved_chunk_ids": out["retrieved_chunk_ids"][:5], "usage": out["usage"],
+        "abstained": out["abstained"], "answer": out["answer"],
+        "evidence": [[e["document_id"], e["pdf_page"]] for e in out["evidence"]],
+        "usage": out["usage"], "debug": raw.get("debug"),  # 검색 상태·대상 모델·후보(chunk_id, 페이지, 점수)
     })
     return out
 

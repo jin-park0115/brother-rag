@@ -33,6 +33,8 @@ def check(r):
 assert c.get("/health").json() == {"status": "ok"}
 server.answer_question = lambda q: {"answer": "a", "evidence": [], "usage": {"model": "gpt-6-luna", "input_tokens": 10, "output_tokens": 3}}
 assert check(c.post("/agent/invoke", json={"question": "MFC-L2805DW의 피크 소비 전력은?", "request_id": "r-1", "qid": 9}))["usage"]["total_tokens"] == 13
+server.answer_question = lambda q: {"answer": "a", "evidence": [], "usage": {"model": "gpt-6-luna", "input_tokens": 0, "output_tokens": 0, "cache_hit": True}}
+assert check(c.post("/agent/invoke", json={"question": "x"}))["usage"]["cache_hit"] is True
 check(c.post("/agent/invoke", content=b"not json"))  # 깨진 요청도 200
 
 # pipeline 이 이상한 값을 줘도 규격으로 정리되는지
