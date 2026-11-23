@@ -64,7 +64,7 @@ def vector_search(question, target_models, top_k=5):
     # 옛 인덱스(샘플 등)는 키가 없어서 전부 받아 파이썬에서 거른다
     where = None
     n = collection.count()
-    if target_models and collection.metadata.get("meta_schema") == "v2_model_flags":
+    if target_models and collection.metadata.get("meta_schema") in {"v2_model_flags", "v3_row_model_flags"}:
         flags = [{f"m_{m}": True} for m in target_models]
         where = flags[0] if len(flags) == 1 else {"$or": flags}
         n = min(top_k, n)
