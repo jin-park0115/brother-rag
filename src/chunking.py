@@ -39,7 +39,7 @@ DOCS = list(SCOPE["page_offset"])
 MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
 MAX_CHARS = 800
 OVERLAP_LINES = 1
-DATA_VERSION = "a_chunk800_v1.5"
+DATA_VERSION = "a_chunk800_v1.6"
 KST = timezone(timedelta(hours=9))
 A_DOCS = ["MAN-INKJET-CVT830"]          # A 담당 (노션 Day 2): 잉크젯. 레이저는 C의 src/laser_chunking.py
 SPEC_ROW_DOCS = {"MAN-INKJET-CVT830"}   # 사양표 행 청크는 잉크젯만 (레이저 사양표는 C가 spec_fact로 만듦 → 중복 방지)
@@ -340,9 +340,14 @@ def add_scope_lines(chunks, doc_targets):
             scope = (f"이 값의 적용 모델(대상 모델 중): {', '.join(c['row_models'])}\n"
                      f"이 항목의 적용 모델 목록에 없는 대상 {fam} 모델: {', '.join(missing) or '없음'}")
         else:
-            scope = f"이 항목은 모델 구분 없이 표기됨 (이 설명서의 {fam} 대상 모델 공통)"
-        head, rest = c["content"].split("\n", 1)
-        c["content"] = f"{head}\n{scope}\n{rest}"
+            # '공통'이라고 단정하면 각주 조건('ADF 모델에만 해당')을 무시한 오답이 나옴 → 중립 문구 (C 레이저 v3와 동일)
+            scope = "이 행에는 모델별 구분 표기가 없음 (적용 조건은 각주 참고)"
+        # 순서: [절 경로] → 항목: 값 → 적용 범위 줄 → 각주
+        # 범위 줄을 맨 앞에 두면 모든 행이 비슷한 모델 코드 문장으로 시작해 임베딩에서 항목 이름('LAN')이 묻힘 (Q04 하락 원인)
+        lines = c["content"].split("\n")
+        head, body = lines[0], lines[1:]
+        k = next((i for i, l in enumerate(body) if re.match(r"각주\d", l)), len(body))
+        c["content"] = "\n".join([head] + body[:k] + [scope] + body[k:])
         del c["_item"], c["_restricted"]
 
 
