@@ -25,9 +25,9 @@ from pathlib import Path
 import pymupdf
 
 try:
-    from src.spec_rows import table_rows, section_scope
+    from src.spec_rows import table_rows, section_scope, error_rows, END_SYL
 except ImportError:  # python src/chunking.py 로 실행할 때
-    from spec_rows import table_rows, section_scope
+    from spec_rows import table_rows, section_scope, error_rows, END_SYL
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = json.loads((ROOT / "config/model_catalog.json").read_text(encoding="utf-8"))
@@ -39,9 +39,10 @@ DOCS = list(SCOPE["page_offset"])
 MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
 MAX_CHARS = 800
 OVERLAP_LINES = 1
-DATA_VERSION = "a_chunk800_v1.5"
+DATA_VERSION = "a_chunk800_v1.7"
 KST = timezone(timedelta(hours=9))
 A_DOCS = ["MAN-INKJET-CVT830"]          # A 담당 (노션 Day 2): 잉크젯. 레이저는 C의 src/laser_chunking.py
+ERROR_ROW_DOCS = {"MAN-INKJET-CVT830"}  # v1.7: 오류 메시지 표 → 메시지별 청크 (레이저는 C와 협의 후)
 SPEC_ROW_DOCS = {"MAN-INKJET-CVT830"}   # 사양표 행 청크는 잉크젯만 (레이저 사양표는 C가 spec_fact로 만듦 → 중복 방지)
 LASER_FILE = ROOT / "data/processed/chunks_laser.jsonl"
 SKIP_HEADINGS = {"참고", "중요", "관련 정보", "관련 내용:"}
@@ -193,6 +194,7 @@ def chunk_doc(doc_id):
     info = [page_lines(p) for p in pdf]
     crumb, related_line, applicable, sub = "", "", doc_targets, ""
     spec_carry, spec_scope_carry = [], [None]
+    err_last = None   # 쪽을 넘어가는 오류 메시지를 이어 붙일 마지막 청크
     now = datetime.now(KST).isoformat(timespec="seconds")
     chunks = []
     for i, page in enumerate(pdf):
@@ -202,7 +204,17 @@ def chunk_doc(doc_id):
         raw_lines, marks, _ = info[i]
         texts = [x[1] for x in raw_lines]
         new_crumb = next((t for t in texts[:3] if t.startswith("Home >")), None)
+        crumb_tail = None
         if new_crumb:  # 새 토픽 시작
+            # v1.7: 경로가 길어 둘째 줄로 넘어간 경우('…에서 사' + '진 인쇄 > …') 이어 붙이고 본문에서 뺀다
+            ci = texts.index(new_crumb)
+            if ci + 1 < len(raw_lines) and raw_lines[ci + 1][0] - raw_lines[ci][0] <= 14 and len(new_crumb) >= 40 \
+                    and not raw_lines[ci + 1][2] and not texts[ci + 1].startswith("관련 모델"):
+                crumb_tail = (raw_lines[ci + 1][0], texts[ci + 1])
+                a, b = new_crumb[-1], crumb_tail[1][0]
+                same = (re.match(r"[가-힣]", a) and re.match(r"[가-힣]", b) and not re.match(END_SYL, a)) \
+                    or (re.match(r"[A-Za-z]", a) and re.match(r"[A-Za-z]", b))   # '…용지에' + '인쇄' 는 띄움
+                new_crumb = new_crumb + ("" if same else " ") + crumb_tail[1]
             crumb = new_crumb.removeprefix("Home >").strip()
             sub = ""
             rel = [t for t in texts if t.startswith("관련 모델")]
@@ -217,6 +229,8 @@ def chunk_doc(doc_id):
                 related_line, applicable = "", doc_targets
         printed = pno - off
         body = clean(raw_lines, printed)
+        if crumb_tail:
+            body = [x for x in body if not (abs(x[0] - crumb_tail[0]) < 1 and x[1] == crumb_tail[1])]
         rows = []
         if crumb.startswith("부록 > 사양") and doc_id in SPEC_ROW_DOCS:   # 사양표: 표 안 줄은 행 단위 청크로, 표 밖 줄(소제목·참고·각주)은 기존 방식
             # 소제목별 적용 범위 ('이 기능은 MFC 모델에서 사용할 수 있습니다') → 그 소제목 아래 행에 적용
@@ -240,10 +254,23 @@ def chunk_doc(doc_id):
             if not rects:   # 표를 못 찾은 쪽 → 이어받던 항목 이름은 더 이상 믿을 수 없음
                 spec_carry = []
             body = [x for x in body if x[2] or not any(r[1] - 1 <= x[0] <= r[3] + 1 for r in rects)]
-        if (sum(len(x[1]) for x in body) < 20 or is_index_page(body)) and not rows:
+        errs = []
+        if crumb.startswith("문제 해결 > 오류 및 유지보수 메시지") and doc_id in ERROR_ROW_DOCS:
+            # v1.7: 3칸 표(오류 메시지|원인|조치)를 메시지 하나 = 청크 하나로. 800자 자르기에서 메시지가 쪼개지던 문제
+            errs, erects = error_rows(page, page.get_text("rawdict")["blocks"])
+            body = [x for x in body if x[2] or not any(r[1] - 1 <= x[0] <= r[3] + 1 for r in erects)]
+        if (sum(len(x[1]) for x in body) < 20 or is_index_page(body)) and not rows and not errs:
             continue
         k = 0
-        subs_on_page = [(x[0], x[1]) for x in body if x[2]]
+        # 두 줄로 넘어간 소제목(예: 'DCP-T530DW/…/DCP-T735DW/' + 'DCP-T830DW/DCP-T835DW')은 한 소제목으로 합친다 (v1.7)
+        # → 다음 쪽으로 이어받을 때 둘째 줄만 남아 적용 모델이 줄어들던 문제 (오류 메시지 표 298~301p)
+        subs_on_page = []
+        for j, x in enumerate(body):
+            if x[2]:
+                if j and body[j - 1][2] and subs_on_page:
+                    subs_on_page[-1] = (subs_on_page[-1][0], subs_on_page[-1][1] + x[1])
+                else:
+                    subs_on_page.append((x[0], x[1]))
         page_start_sub = sub
         for grp in split(body, MAX_CHARS - len(crumb) - len(related_line) - 30) if sum(len(x[1]) for x in body) >= 20 else []:
             if grp[0][2]:
@@ -294,6 +321,8 @@ def chunk_doc(doc_id):
                 continue   # 대상 외 모델에만 적용되는 행은 버림 (C 레이저 행과 같은 규칙)
             above = [t for y, t in subs_on_page if y <= r["y"]]
             rsub = above[-1] if above else page_start_sub
+            if "컴퓨터 요구 사항" in (rsub or "") or "컴퓨터 요구 사항" in crumb:
+                continue   # v1.7: 칸마다 글자가 쪼개져 깨진 행만 나옴 → 제외 (C 레이저 628~629p와 같은 처리)
             path = crumb + (f" > {rsub}" if rsub else "")
             line = (" > ".join(r["labels"]) + ": " if r["labels"] else "(앞 쪽 표에서 이어지는 값) ") + r["value"]
             notes, related = [], []
@@ -316,6 +345,37 @@ def chunk_doc(doc_id):
                 "collected_at": now, "data_version": DATA_VERSION, "chunk_type": "table_row",
                 "_item": (rsub, re.sub(r"\[각주\d\]", "", " > ".join(r["labels"]))), "_restricted": r["restricted"],
             })
+        for e in errs:   # 오류 메시지 청크
+            pairs = "\n".join((f"원인: {c}\n" if c else "") + (f"조치: {a}" if a else "") for c, a in e["pairs"]).strip()
+            if e["cont"]:
+                if err_last is not None and pairs:   # 앞 쪽 마지막 메시지에 이어 붙임
+                    c0, a0 = e["pairs"][0]
+                    if not c0 and a0:   # 조치 칸만 이어지는 경우 → 앞 조치 문장에 바로 붙임 ('재설정합니' + '다.')
+                        joiner = "" if re.search(r"[가-힣]$", err_last["content"]) and re.match(r"[가-힣]", a0) else " "
+                        rest = "\n".join((f"원인: {c}\n" if c else "") + (f"조치: {a}" if a else "") for c, a in e["pairs"][1:]).strip()
+                        err_last["content"] += joiner + a0 + ("\n" + rest if rest else "")
+                    else:
+                        err_last["content"] += "\n" + pairs
+                    if pno not in err_last["related_pdf_pages"]:
+                        err_last["related_pdf_pages"].append(pno)
+                continue
+            above = [t for y, t in subs_on_page if y <= e["y"]]
+            rsub = above[-1] if above else page_start_sub
+            sub_models = set(MODEL_RE.findall(rsub or ""))
+            models = [m for m in applicable if m in sub_models] if sub_models else applicable
+            if not models:
+                continue   # 대상 외 모델 전용 표
+            path = crumb + (f" > {rsub}" if rsub else "")
+            k += 1
+            err_last = {
+                "document_id": doc_id, "chunk_id": f"{doc_id}#p{pno}#{k:02d}", "document_type": "manual",
+                "title": e["msg"], "section": path,
+                "content": f"[{path}]\n오류 메시지: {e['msg']}\n{pairs}",
+                "applicable_models": models, "source_pdf_page": pno, "printed_page": printed,
+                "related_pdf_pages": [], "source_url": URLS.get(doc_id), "version": VERSIONS.get(doc_id),
+                "collected_at": now, "data_version": DATA_VERSION, "chunk_type": "error_message",
+            }
+            chunks.append(err_last)
         if subs_on_page:   # 다음 쪽으로 넘어가는 표의 소제목 이어받기
             sub = subs_on_page[-1][1]
     add_scope_lines(chunks, doc_targets)
@@ -323,6 +383,71 @@ def chunk_doc(doc_id):
 
 
 FAMILY = {"MAN-INKJET-CVT830": "잉크젯", "MAN-LASER-CVL2508": "레이저"}
+
+# v1.7: 사양표 항목 이름 ↔ 사용자가 쓰는 말 (BM25·임베딩이 정답 행을 찾게). 정답 값은 넣지 않고 '같은 뜻의 말'만.
+# 예) 질문 "프린터 방식" ↔ 표 "프린터 유형", 질문 "유선 LAN" ↔ 표 "LAN"
+ALIASES = [
+    ("프린터 유형", "프린터 방식, 프린터 종류, 인쇄 방식"),
+    ("프린트 헤드", "헤드, 노즐"),
+    ("메모리 용량", "메모리, 내장 메모리, RAM"),
+    ("액정 크리스탈 디스플레이", "LCD, 화면, 디스플레이, 액정"),
+    ("전원", "전압, 전원 사양"),
+    ("소비 전력", "소비전력, 전력 소비, 대기 전력, 절전 전력"),
+    ("무게", "중량, 본체 무게"),
+    ("소음 레벨", "소음, 소리 크기, 데시벨"),
+    ("온도", "작동 온도, 사용 환경 온도"),
+    ("습도", "작동 습도, 사용 환경 습도"),
+    ("자동 문서 공급장치", "ADF, 자동 원고 급지, 문서 급지"),
+    ("ADF 너비", "ADF 문서 폭, 자동 문서 공급장치 문서 크기"),
+    ("ADF 길이", "ADF 문서 길이, 자동 문서 공급장치 문서 크기"),
+    ("스캐너 유리", "평판, 원고대, 유리면"),
+    ("용지함", "용지 트레이, 급지함"),
+    ("최대 용지 용량", "적재량, 몇 장, 몇 매, 용지 매수"),
+    ("다용도 용지함", "MP 트레이, 다목적 용지함, 다용도 트레이"),
+    ("수동 급지 슬롯", "수동 급지, 수동 공급"),
+    ("용지 출력", "출력 용지함, 배출 매수"),
+    ("호환성", "팩스 규격"),
+    ("모뎀 속도", "팩스 전송 속도"),
+    ("주소록", "단축 다이얼, 전화번호 저장 개수"),
+    ("동보 전송", "여러 곳 동시 전송, 일괄 전송"),
+    ("자동 재다이얼", "재다이얼, 다시 걸기"),
+    ("메모리 전송", "메모리 저장 팩스 매수"),
+    ("용지 부족 수신", "용지 없을 때 수신, 메모리 수신"),
+    ("다중 복사", "여러 부 복사, 복사 매수"),
+    ("확대/축소", "배율, 확대 축소 비율"),
+    ("해상도", "dpi, Resolution"),
+    ("Resolution", "해상도, dpi"),
+    ("호환 가능 미디어", "USB 메모리, USB 플래시 드라이브, 외부 저장 장치"),
+    ("파일 형식", "지원 포맷, 파일 포맷"),
+    ("TWAIN", "스캐너 드라이버"),
+    ("WIA", "스캐너 드라이버"),
+    ("색 심도", "비트 심도, 컬러 비트"),
+    ("회색조", "그레이스케일"),
+    ("인쇄 폭", "인쇄 너비, 인쇄 가능 폭"),
+    ("복사 너비", "복사 폭"),
+    ("스캔 너비", "스캔 폭"),
+    ("테두리 없음", "무테 인쇄, 여백 없는 인쇄, 보더리스"),
+    ("자동 양면 인쇄", "양면 인쇄, 2-sided, 듀플렉스"),
+    ("인쇄 속도", "ppm, 분당 인쇄 매수"),
+    ("USB", "USB 연결, USB 케이블"),
+    ("무선 LAN", "Wi-Fi, 와이파이, 무선 네트워크, WLAN"),
+    ("LAN", "유선 LAN, 이더넷, 유선 네트워크, 랜선, 네트워크 케이블"),
+    ("네트워크 보안", "보안 프로토콜, SSL, TLS"),
+    ("WPS", "무선 간편 설정"),
+]
+
+
+def alias_line(label):
+    """항목 이름에 맞는 동의어 줄. '무선 LAN'에 걸리면 그 안의 'LAN'은 빼는 식으로 더 긴 이름을 우선."""
+    hit = [(k, v) for k, v in ALIASES if k in label]
+    hit = [(k, v) for k, v in hit
+           if not any(k != k2 and k in k2 and label.count(k) == label.count(k2) for k2, _ in hit)]
+    words = []
+    for _, v in hit:
+        for w in v.split(", "):
+            if w not in label and w not in words:
+                words.append(w)
+    return f"관련 검색어: {', '.join(words)}" if words else ""
 
 
 def add_scope_lines(chunks, doc_targets):
@@ -340,9 +465,15 @@ def add_scope_lines(chunks, doc_targets):
             scope = (f"이 값의 적용 모델(대상 모델 중): {', '.join(c['row_models'])}\n"
                      f"이 항목의 적용 모델 목록에 없는 대상 {fam} 모델: {', '.join(missing) or '없음'}")
         else:
-            scope = f"이 항목은 모델 구분 없이 표기됨 (이 설명서의 {fam} 대상 모델 공통)"
-        head, rest = c["content"].split("\n", 1)
-        c["content"] = f"{head}\n{scope}\n{rest}"
+            # '공통'이라고 단정하면 각주 조건('ADF 모델에만 해당')을 무시한 오답이 나옴 → 중립 문구 (C 레이저 v3와 동일)
+            scope = "이 행에는 모델별 구분 표기가 없음 (적용 조건은 각주 참고)"
+        # 순서: [절 경로] → 항목: 값 → 적용 범위 줄 → 각주
+        # 범위 줄을 맨 앞에 두면 모든 행이 비슷한 모델 코드 문장으로 시작해 임베딩에서 항목 이름('LAN')이 묻힘 (Q04 하락 원인)
+        lines = c["content"].split("\n")
+        head, body = lines[0], lines[1:]
+        k = next((i for i, l in enumerate(body) if re.match(r"각주\d", l)), len(body))
+        al = alias_line(c["_item"][1])   # v1.7: 항목: 값 바로 뒤에 동의어 줄
+        c["content"] = "\n".join([head] + body[:k] + ([al] if al else []) + [scope] + body[k:])
         del c["_item"], c["_restricted"]
 
 
