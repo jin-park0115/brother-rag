@@ -1,16 +1,18 @@
 """Select four general Hybrid hits with the official generation model."""
 
 import json
+import logging
 
 from src.generate import _client
 
 POOL_SIZE = 20
 GENERAL_SLOTS = 4
 MODEL = "gpt-6-luna"
-TIMEOUT_S = 5.0
+TIMEOUT_S = 10.0
+MAX_BODY_CHARS = 600
+LOGGER = logging.getLogger(__name__)
 PROMPT = """Brother 프린터 설명서 검색 결과를 정렬한다.
 질문의 모델, 실제로 묻는 기능, 요청한 조건에 직접 답하는 근거를 우선한다.
-예를 들어 '화면 불빛 유지 시간'은 LCD 조명타이머를 뜻할 수 있다.
 단계 번호가 명시된 질문은 해당 단계의 본문과 적용 모델을 확인한다.
 지원 여부는 해당 기능의 적용 모델 목록을 우선한다. 명시적인 제외도 유효한 근거다.
 두 모델을 비교하면 각각의 근거를 우선하되 관련 없는 근거로 자리를 채우지 않는다.
@@ -20,8 +22,11 @@ PROMPT = """Brother 프린터 설명서 검색 결과를 정렬한다.
 
 def _candidate(hit):
     content = hit.get("content") or ""
-    if len(content) > 1800:
-        content = content[:1300] + "\n…\n" + content[-450:]
+    if len(content) > MAX_BODY_CHARS:
+        separator = "\n…\n"
+        head_chars = 450
+        tail_chars = MAX_BODY_CHARS - head_chars - len(separator)
+        content = content[:head_chars] + separator + content[-tail_chars:]
     return {
         "chunk_id": hit["chunk_id"],
         "title": hit.get("title"),
@@ -65,8 +70,19 @@ def rerank(question, candidates):
         return None, tokens, "invalid_json"
 
     by_id = {hit["chunk_id"]: hit for hit in candidates}
-    if (not isinstance(ids, list) or len(ids) != GENERAL_SLOTS
-            or not all(isinstance(cid, str) and cid in by_id for cid in ids)
-            or len(set(ids)) != GENERAL_SLOTS):
+    if not isinstance(ids, list):
         return None, tokens, "invalid_chunk_ids"
-    return [by_id[cid] for cid in ids], tokens, None
+
+    selected_ids = dict.fromkeys(
+        cid for cid in ids if isinstance(cid, str) and cid in by_id
+    )
+    if not selected_ids or len(by_id) < GENERAL_SLOTS:
+        return None, tokens, "invalid_chunk_ids"
+
+    if len(ids) != GENERAL_SLOTS or len(selected_ids) != GENERAL_SLOTS:
+        LOGGER.info("Re-ranking returned %d usable IDs from %d entries", len(selected_ids), len(ids))
+    for cid in by_id:
+        if len(selected_ids) >= GENERAL_SLOTS:
+            break
+        selected_ids.setdefault(cid, None)
+    return [by_id[cid] for cid in list(selected_ids)[:GENERAL_SLOTS]], tokens, None
