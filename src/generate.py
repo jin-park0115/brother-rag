@@ -79,14 +79,19 @@ def _num(n):
 
 # 11/24 공지: 본문에 '확인할 수 없다'만 쓰고 abstained=false 면 일반 답변(=False Answer)으로 채점된다.
 # 11/23 로그에서 LLM이 첫 문장에 '기재되어 있지 않습니다'라고 쓰고 false 로 보낸 사례 1차 2건·2차 4건.
-_NOT_FOUND = re.compile(r"기재되어 있지 않|확인할 수 없|나와 있지 않|명시되어 있지 않|찾을 수 없")
-_NEGATIVE_ANSWER = re.compile(r"지원하지 않|사용하지 않|해당하지 않|적용되지 않")  # 근거로 확인된 '미지원' 답은 거부가 아님 (규칙 5)
+# '없음' 표현으로 문장이 끝날 때만 (예: "…확인할 수 없습니다.") — "기기를 찾을 수 없는 경우 …하세요" 같은 오류 해결 답은 제외 (#41 A 리뷰)
+_NOT_FOUND = re.compile(r"(기재되어 있지 않|확인할 수 없|나와 있지 않|명시되어 있지 않|찾을 수 없)[^.]{0,12}$")
+# 근거로 확인된 '미지원'·'단계 제외'·'목록에 없음' 답은 거부가 아님 (규칙 5). "지원하지 않는지는 확인 불가"는 거부 유지 (#41 A 리뷰)
+_NEGATIVE_ANSWER = re.compile(
+    r"(지원하지 않|사용하지 않|해당하지 않|적용되지 않|따르지 않)(?!는지)"
+    r"|(적용 모델|지원 모델|모델 목록)[^.]{0,30}(없|나와 있지 않|명시되어 있지 않|찾을 수 없|포함되지 않)")
 
 
 def says_not_found(answer):
     """첫 문장이 '없음'이면 거부로 본다. 부분 답변('네, …. 다만 X는 기재 없음')은 첫 문장이 답이라 그대로 둔다.
     ponytail: 문구 기반 휴리스틱 — 놓치는 표현이 나오면 _NOT_FOUND 에 추가, 더 필요하면 answer_verifier 로."""
     first = re.split(r"(?<=[.!?])\s+", answer.strip(), maxsplit=1)[0]
+    first = re.sub(r"(\s*\[\d+\])+\s*$", "", first).rstrip(" .!?")  # 끝의 인용 번호·마침표 제거
     return bool(_NOT_FOUND.search(first)) and not _NEGATIVE_ANSWER.search(first)
 
 

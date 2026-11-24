@@ -39,6 +39,8 @@ assert to_response({"answer": "설명서에는 X의 분당 인쇄 속도가 기�
 assert to_response({"answer": "제공된 근거에는 대기 상태 첫 장 출력 시간이 나와 있지 않습니다. 대기 전력은 2.5W입니다.", "citations": [1]}, HITS)["evidence"] == []
 assert to_response({"answer": "네. 자동 양면 팩스 송신을 지원합니다. 다만 최대 매수는 기재되어 있지 않아 확인할 수 없습니다.", "citations": [1]}, HITS)["abstained"] is False
 assert to_response({"answer": "MFC-L2805DW는 자동 양면 스캔을 지원하지 않습니다(적용 모델 목록에서 확인할 수 없음).", "citations": [1]}, HITS)["abstained"] is False
+# 2-2) (#41 A 리뷰) 오류 해결 답의 '찾을 수 없는 경우'는 거부가 아님
+assert to_response({"answer": "기기를 찾을 수 없는 경우 먼저 무선 LAN 설정을 확인하세요. 그다음 제품을 다시 켭니다.", "citations": [1]}, HITS)["abstained"] is False
 # 3) qwen3 <think> 제거 + 앞뒤 잡음 속 JSON 파싱
 assert _parse('<think>음..</think>\n결과: {"answer": "b", "citations": [1]}')["answer"] == "b"
 # 4) 근거 없으면 LLM 안 부르고 거부
