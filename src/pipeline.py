@@ -54,6 +54,15 @@ def interleave(candidates):
     return out
 
 
+def rerank_pool(candidates, row=None):
+    """리랭킹 후보 POOL_SIZE개. 같은 제품군 보조 후보(outside_target, retriever RETRIEVAL_SIBLING_K)는
+    interleave 뒤로 밀려 잘리지 않게 자리를 먼저 확보한다. 사양표 행(row)은 따로 1칸이라 후보에서 뺀다."""
+    outside = [hit for hit in candidates if hit.get("outside_target")]
+    own = [hit for hit in candidates if not hit.get("outside_target")]
+    pool = interleave(own)[:POOL_SIZE - len(outside)] + outside
+    return [hit for hit in pool if not row or hit["chunk_id"] != row["chunk_id"]]
+
+
 def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False) -> dict:
     slots = table_slots()
     rerank_enabled = (
@@ -84,8 +93,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         else:
             if rerank_enabled:
                 row = next((hit for hit in table_hits if hit.get("chunk_id")), None)
-                pool = interleave(candidates)[:POOL_SIZE]
-                pool = [hit for hit in pool if not row or hit["chunk_id"] != row["chunk_id"]]
+                pool = rerank_pool(candidates, row)
                 candidate_ids = [hit["chunk_id"] for hit in pool]
                 rerank_debug = {
                     "candidate_ids": candidate_ids,

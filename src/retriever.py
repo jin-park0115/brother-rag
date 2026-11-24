@@ -1,8 +1,50 @@
 """B 담당: 모델 라우팅 + Vector 검색 통합."""
 
-from src.model_router import extract_models
+import os
+
+from src.model_router import extract_models, load_models
 from src.vector_search import vector_search
 from src.hybrid_search import hybrid_search
+
+# 같은 제품군 보조 후보 (4차 이후, 기본 0 = 꺼짐)
+# 모델 필터는 '질문 모델에 적용되는 청크'만 남겨서, "그 기능은 다른 모델 전용 → 미지원"이라는 근거
+# (예: DCP-T530DW 질문에 '관련 모델: MFC-T930DW/MFC-T935DW'인 볼륨 절)가 후보에 들어오지 못한다.
+# 리랭킹 후보를 모을 때(top_k > 5)만 같은 제품군의 다른 모델 필터로 몇 개 더 찾아 outside_target 으로 붙인다.
+SIBLING_ENV = "RETRIEVAL_SIBLING_K"   # RETRIEVAL_ 로 시작 → 답변 캐시 키에 자동 포함
+FALLBACK_DEPTH = 5                     # 4+1 복귀 경로가 쓰는 모델별 순위 (pipeline: rank <= 5)
+
+
+def sibling_k():
+    try:
+        return max(0, int(os.getenv(SIBLING_ENV, "0") or 0))
+    except ValueError:
+        return 0
+
+
+def _family(model):
+    return "inkjet" if "-T" in model else "laser"
+
+
+def sibling_models(model):
+    """같은 제품군(잉크젯/레이저)의 다른 지원 모델."""
+    return [m for m in load_models() if m != model and _family(m) == _family(model)]
+
+
+def _sibling_candidates(search, query, model, k, top_k, seen):
+    """질문 모델에 적용되지 않는 같은 제품군 청크 k개. 순위는 top_k 뒤로 둬서 복귀 경로(rank <= 5)에 안 들어감."""
+    siblings = sibling_models(model)
+    if not siblings or k <= 0:
+        return []
+    out = []
+    for c in search(question=query, target_models=siblings, top_k=k * 3):
+        if c["chunk_id"] in seen or model in (c.get("applicable_models") or []):
+            continue
+        seen.add(c["chunk_id"])
+        c.update({"target_model": model, "outside_target": True, "rank": top_k + len(out) + 1})
+        out.append(c)
+        if len(out) >= k:
+            break
+    return out
 
 
 def retrieve(query, target_models=None, mode="vector", top_k=5):
@@ -94,13 +136,20 @@ def retrieve(query, target_models=None, mode="vector", top_k=5):
 
             result["candidates"].extend(candidates)
 
+        # 3. 같은 제품군 보조 후보 (리랭킹 후보를 모을 때만)
+        k = sibling_k()
+        if k and mode == "hybrid" and top_k > FALLBACK_DEPTH:
+            seen = {c["chunk_id"] for c in result["candidates"]}
+            for model in detected_models:
+                result["candidates"].extend(_sibling_candidates(hybrid_search, query, model, k, top_k, seen))
+
     except Exception as exc:
         result["status"] = "retrieval_error"
         result["reason"] = type(exc).__name__
         result["candidates"] = []
         return result
 
-    # 3. 검색 결과 상태
+    # 4. 검색 결과 상태
     if result["candidates"]:
         result["status"] = "retrieved"
     else:
