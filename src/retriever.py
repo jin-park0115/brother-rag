@@ -6,17 +6,18 @@ from src.model_router import extract_models, load_models
 from src.vector_search import vector_search
 from src.hybrid_search import hybrid_search
 
-# 같은 제품군 보조 후보 (4차 이후, 기본 0 = 꺼짐)
+# 같은 제품군 보조 후보 (기본 3: 4차 제출 설정. 0으로 두면 꺼짐 = 기존 4차 빌드와 동일)
 # 모델 필터는 '질문 모델에 적용되는 청크'만 남겨서, "그 기능은 다른 모델 전용 → 미지원"이라는 근거
 # (예: DCP-T530DW 질문에 '관련 모델: MFC-T930DW/MFC-T935DW'인 볼륨 절)가 후보에 들어오지 못한다.
 # 리랭킹 후보를 모을 때(top_k > 5)만 같은 제품군의 다른 모델 필터로 몇 개 더 찾아 outside_target 으로 붙인다.
 SIBLING_ENV = "RETRIEVAL_SIBLING_K"   # RETRIEVAL_ 로 시작 → 답변 캐시 키에 자동 포함
+DEFAULT_SIBLING_K = "3"                # 환경 변수 없이 띄워도 켜짐 → main SHA = 제출 설정 (빠뜨림 실수 방지)
 FALLBACK_DEPTH = 5                     # 4+1 복귀 경로가 쓰는 모델별 순위 (pipeline: rank <= 5)
 
 
 def sibling_k():
     try:
-        return max(0, int(os.getenv(SIBLING_ENV, "0") or 0))
+        return max(0, int(os.getenv(SIBLING_ENV, DEFAULT_SIBLING_K) or 0))
     except ValueError:
         return 0
 

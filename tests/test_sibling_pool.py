@@ -25,6 +25,13 @@ Q = "DCP-T530DW에서 버튼을 누를 때 나는 소리 크기를 조절할 수
 
 class TestSiblingPool(unittest.TestCase):
 
+    def test_default_is_3(self):
+        from src.retriever import DEFAULT_SIBLING_K, sibling_k
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("RETRIEVAL_SIBLING_K", None)
+            self.assertEqual(DEFAULT_SIBLING_K, "3")
+            self.assertEqual(sibling_k(), 3)                 # 환경 변수 없이 띄워도 켜짐
+
     def test_family(self):
         self.assertEqual(sibling_models("DCP-T530DW"), ["DCP-T730DW", "DCP-T830DW", "DCP-T835DW", "MFC-T930DW"])
         self.assertEqual(sibling_models("MFC-L2885DW"), ["HL-L2464DW", "DCP-L2605DW", "DCP-L2640DW", "MFC-L2805DW"])
