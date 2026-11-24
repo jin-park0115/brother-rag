@@ -31,11 +31,18 @@ MAX_CHARS = 800
 NOISE = re.compile(r"^(\d{1,2}|KO|KOR|다음 열에서 계속|[«»•]|[a-z]|D0\w+-\d+|버전 \w+|©.*)$")   # 그림 번호·쪽 번호·문서 코드·판권
 
 
+def _num(span):
+    if "BrotherNum" in span["font"] and re.fullmatch(r"\s*[a-z]\s*", span["text"]):
+        return span["text"].replace(span["text"].strip(), str(ord(span["text"].strip()) - 96))
+    return span["text"]
+
+
 def _lines(page):
     out = []
     for bi, b in enumerate(page.get_text("dict")["blocks"]):
         for l in b.get("lines", []):
-            t = "".join(s["text"] for s in l["spans"]).replace("\t", " ").strip()
+            # 잉크젯 가이드의 단계 번호는 BrotherNum 글꼴로 'a'~'m'을 찍어 ①~⑬으로 보이게 함 → 화면과 같은 숫자로 (v1.8)
+            t = "".join(_num(s) for s in l["spans"]).replace("\t", " ").strip()
             if not t:
                 continue
             size = max(s["size"] for s in l["spans"])
@@ -49,7 +56,7 @@ def _headings(lines, layout):
     hs = []
     if layout == "flow":
         for ln in lines:
-            m = re.match(r"^([a-z]) (.+)", ln["t"])
+            m = re.match(r"^(\d{1,2}) (.+)", ln["t"])
             if m and ln["size"] >= 13 and "BrotherNum" in ln["font"]:
                 hs.append({"x": ln["x"], "y": ln["y"], "no": m.group(1), "title": m.group(2), "lines": [ln]})
         heads = {id(h["lines"][0]) for h in hs}
@@ -115,6 +122,40 @@ def _models_for(title, targets):
     return list(targets)
 
 
+def _branch_paths(lines, targets):
+    """'2-A', '2-B' 경로 표시 → 같은 줄 높이(왼쪽)에 적힌 모델 목록 (예: 2-A = DCP-T530DW/T730DW)"""
+    out = {}
+    for lab in [l for l in lines if re.fullmatch(r"\d-[A-Z]", l["t"])]:
+        near = [l for l in lines if l is not lab and l["x"] < lab["x"] and -4 <= l["y"] - lab["y"] <= 14]
+        codes = {m for l in near for m in A.MODEL_RE.findall(l["t"])}
+        models = [m for m in targets if m in codes]
+        if models and lab["t"] not in out:
+            out[lab["t"]] = models
+    return out
+
+
+def _split_by_model_type(body):
+    """한 단계 안에 '○○ 모델의 경우:' 소제목이 2개 이상이면(나란히 놓인 칸) 소제목별로 나눔.
+    줄은 자기보다 왼쪽·위에 있는 가장 가까운 소제목에 붙이고, 소제목 앞 줄은 공통으로 둠."""
+    subs = [l for l in body if re.search(r"(\S+) 모델의 경우\s*:", l["t"])]
+    # 같은 높이에 나란히 놓인 경우만 나눔 (레이저 5단계). 위아래로 놓인 경우(8단계)는 뒤 칸이 공통 절차라 나누지 않음
+    if len(subs) < 2 or max(s["y"] for s in subs) - min(s["y"] for s in subs) > 10:
+        return [("", body)]
+    groups = {id(s): [] for s in subs}
+    common = []
+    for ln in body:
+        cand = [s for s in subs if s["x"] <= ln["x"] + 12 and s["y"] <= ln["y"] + 2]
+        if not cand:
+            common.append(ln)
+            continue
+        groups[id(max(cand, key=lambda s: (s["x"], s["y"])))].append(ln)
+    out = []
+    for s in subs:
+        name = re.sub(r"^\W+", "", re.search(r"([^•■]+?) 모델의 경우", s["t"]).group(1)).strip() + " 모델"
+        out.append((name, common + [l for l in groups[id(s)] if l is not s]))
+    return out
+
+
 def chunk_qsg(doc_id):
     spec = QSG_DOCS[doc_id]
     man = next(d for d in A.MANIFEST["documents"] if d["document_id"] == doc_id)
@@ -138,37 +179,61 @@ def chunk_qsg(doc_id):
             if h is None or id(h) not in on_page:
                 return (-1, -1)   # 표지 또는 앞 쪽에서 이어지는 단계가 먼저
             return (h["x"] >= page.rect.width / 2 - 10 if spec["layout"] == "flow" else 0, h["y"], h["x"])
+        paths = _branch_paths(raw, targets)   # 2-A / 2-B 같은 모델별 경로 표시 (그림 옆 모델 목록)
         for _, (h, body) in sorted(groups.items(), key=order):
             if not body and not h:
                 continue
-            label = (f"{h['no']} {h['title']}".strip()) if h else "표지·준비 사항"
+            cont = h is not None and id(h) not in on_page   # 앞 쪽에서 이어지는 단계
+            label = (f"{h['no']}단계 {h['title']}" if h and h["no"] else h["title"]) if h else "표지·준비 사항"
             title = h["title"] if h else "빠른 설정 가이드 안내"
-            models = _models_for(title, targets)
-            header = f"[빠른 설정 가이드({spec['family']}) > {label}]"
-            parts, buf = [], []
-            for ln in body:
-                if buf and sum(len(x) for x in buf) + len(ln["t"]) > MAX_CHARS - len(header):
+            base_models = _models_for(title, targets)
+            for sub, sub_body in _split_by_model_type(body):   # '터치스크린 모델의 경우:' / 'LCD 모델의 경우:' 경로 분리
+                sub_label = label + (f" — {sub}" if sub else "") + (" (앞 쪽에서 이어짐)" if cont else "")
+                header = f"[빠른 설정 가이드({spec['family']}) > {sub_label}]"
+                extra = [f"경로 {k}의 적용 모델(대상 모델 중): {', '.join(v)}" for k, v in paths.items()
+                         if any(ln["t"] == k for ln in sub_body)]
+                parts, buf = [], []
+                for ln in sub_body:
+                    if buf and sum(len(x) for x in buf) + len(ln["t"]) > MAX_CHARS - len(header):
+                        parts.append(buf)
+                        buf = []
+                    buf.append(ln["t"])
+                if buf or not parts:
                     parts.append(buf)
-                    buf = []
-                buf.append(ln["t"])
-            if buf or not parts:
-                parts.append(buf)
-            for p in parts:
-                text = "\n".join(p)
-                if len(text) < 10:   # 그림 위주 단계 ('뒤쪽', '앞쪽' 같은 그림 표시만 있음) → 제목으로 내용을 채움
-                    if not h or len(parts) > 1 or id(h) not in on_page:
-                        continue
-                    text = f"{title} (그림으로 안내된 단계)" + (f"\n{text}" if text else "")
-                k += 1
-                chunks.append({
-                    "document_id": doc_id, "chunk_id": f"{doc_id}#p{pno}#{k:02d}", "document_type": "quick_setup_guide",
-                    "title": title, "section": f"빠른 설정 가이드 > {label}",
-                    "content": f"{header}\n관련 모델: {', '.join(models)}\n{text}",
-                    "applicable_models": models, "source_pdf_page": pno,
-                    "printed_page": pno if doc_id.startswith("QSG-INKJET") else None,   # 잉크젯 가이드만 쪽 번호 인쇄
-                    "related_pdf_pages": [], "source_url": man["url"], "version": man.get("version"),
-                    "collected_at": now, "data_version": A.DATA_VERSION, "chunk_type": "quick_setup",
-                })
+                for n_part, p in enumerate(parts):
+                    text = "\n".join(p)
+                    if len(text) < 10:   # 그림 위주 단계 ('뒤쪽', '앞쪽' 같은 그림 표시만 있음) → 제목으로 내용을 채움
+                        if not h or len(parts) > 1 or cont:
+                            continue
+                        text = f"{title} (그림으로 안내된 단계)" + (f"\n{text}" if text else "")
+                    only = re.search(r"((?:(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]*\s*/?\s*)+)모델만\s*이\s*단계", " ".join(p))
+                    if only and n_part == 0:   # '○○ 모델만 이 단계를 따르십시오' → 단계 적용 범위를 줄로 명시 (가이드 9단계 등)
+                        inc = [m for m in targets if m in A.MODEL_RE.findall(only.group(1))]
+                        exc = [m for m in targets if m not in inc]
+                        extra = extra + [f"이 단계의 적용 모델(대상 모델 중): {', '.join(inc)}",
+                                         f"이 단계를 따르지 않는 대상 모델: {', '.join(exc) or '없음'}"]
+                    if extra and n_part == 0:
+                        text = "\n".join(extra) + "\n" + text
+                    k += 1
+                    chunks.append({
+                        "document_id": doc_id, "chunk_id": f"{doc_id}#p{pno}#{k:02d}", "document_type": "quick_setup_guide",
+                        "title": title, "section": f"빠른 설정 가이드 > {label}" + (f" — {sub}" if sub else ""),
+                        "content": f"{header}\n관련 모델: {', '.join(base_models)}\n{text}",
+                        "applicable_models": base_models, "source_pdf_page": pno,
+                        "printed_page": pno if doc_id.startswith("QSG-INKJET") else None,   # 잉크젯 가이드만 쪽 번호 인쇄
+                        "related_pdf_pages": [], "source_url": man["url"], "version": man.get("version"),
+                        "collected_at": now, "data_version": A.DATA_VERSION, "chunk_type": "quick_setup",
+                        "_step": (h["no"], h["title"]) if h else None,
+                    })
+    # 쪽을 넘어가는 단계(잉크 채우기 3→4쪽, 수동 무선 설정 6→7쪽 등)는 서로의 쪽을 related_pdf_pages로 연결
+    pages_of = {}
+    for c in chunks:
+        if c["_step"]:
+            pages_of.setdefault(c["_step"], set()).add(c["source_pdf_page"])
+    for c in chunks:
+        st = c.pop("_step")
+        if st:
+            c["related_pdf_pages"] = sorted(pages_of[st] - {c["source_pdf_page"]})
     return chunks
 
 
