@@ -56,6 +56,27 @@ class TestSiblingPool(unittest.TestCase):
         ids = [c["chunk_id"] for c in r["candidates"]]
         self.assertEqual(len(ids), len(set(ids)))           # 중복 없음
 
+    @patch.dict(os.environ, {"RETRIEVAL_SIBLING_K": "3"})
+    @patch("src.retriever.hybrid_search")
+    def test_sibling_error_keeps_main_results(self, mock):
+        def flaky(question, target_models, top_k):
+            if target_models == ["DCP-T530DW"]:
+                return [dict(c) for c in OWN[:top_k]]
+            raise TimeoutError("sibling search failed")
+        mock.side_effect = flaky
+        r = retrieve(Q, mode="hybrid", top_k=20)
+        self.assertEqual(r["status"], "retrieved")                  # 본 검색 결과는 살아 있음
+        self.assertEqual(len(r["candidates"]), 20)
+        self.assertFalse(any(c.get("outside_target") for c in r["candidates"]))
+        self.assertEqual(r["sibling_error"], "TimeoutError")
+
+    @patch.dict(os.environ, {"RETRIEVAL_SIBLING_K": "0"})
+    @patch("src.retriever.hybrid_search", side_effect=fake_hybrid)
+    def test_k0_same_result_as_before(self, mock):
+        r = retrieve(Q, mode="hybrid", top_k=20)
+        self.assertEqual([c["chunk_id"] for c in r["candidates"]], [c["chunk_id"] for c in OWN])
+        self.assertNotIn("sibling_error", r)
+
 
 class TestRerankPool(unittest.TestCase):
 
@@ -73,6 +94,38 @@ class TestRerankPool(unittest.TestCase):
         from src.pipeline import POOL_SIZE, interleave, rerank_pool
         own = [dict(c, target_model="DCP-T530DW") for c in OWN]
         self.assertEqual(rerank_pool(own), interleave(own)[:POOL_SIZE])   # 스위치 OFF면 기존과 같음
+
+
+class TestRerankPrompt(unittest.TestCase):
+    """K=0(보조 후보 없음)이면 리랭커 입력이 기존과 똑같은지, 보조 후보가 있을 때만 새 문장·필드가 붙는지 (#51 리뷰)."""
+
+    def _call(self, pool):
+        import json as _json
+        from unittest.mock import MagicMock
+        from src import reranker
+        resp = MagicMock()
+        resp.choices[0].message.content = _json.dumps({"chunk_ids": [h["chunk_id"] for h in pool[:4]]})
+        resp.usage.prompt_tokens, resp.usage.completion_tokens = 10, 2
+        client = MagicMock()
+        client.with_options.return_value.chat.completions.create.return_value = resp
+        with patch("src.reranker._client", return_value=(client, None)):
+            reranker.rerank("질문", pool)
+        msgs = client.with_options.return_value.chat.completions.create.call_args.kwargs["messages"]
+        return msgs[0]["content"], _json.loads(msgs[1]["content"])["candidates"]
+
+    def test_no_outside_keeps_original_input(self):
+        from src.reranker import PROMPT
+        pool = [dict(c, target_model="DCP-T530DW") for c in OWN[:6]]
+        system, cands = self._call(pool)
+        self.assertEqual(system, PROMPT)                                  # 기존 프롬프트 그대로
+        self.assertTrue(all("outside_target_model" not in c for c in cands))   # 기존 필드 그대로
+
+    def test_outside_adds_line_and_field(self):
+        from src.reranker import OUTSIDE_PROMPT, PROMPT
+        pool = [dict(c, target_model="DCP-T530DW") for c in OWN[:5]] + [dict(VOLUME, target_model="DCP-T530DW", outside_target=True)]
+        system, cands = self._call(pool)
+        self.assertEqual(system, PROMPT + "\n" + OUTSIDE_PROMPT)
+        self.assertEqual([c["outside_target_model"] for c in cands], [False] * 5 + [True])
 
 
 if __name__ == "__main__":
