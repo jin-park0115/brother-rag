@@ -39,7 +39,7 @@ DOCS = list(SCOPE["page_offset"])
 MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
 MAX_CHARS = 800
 OVERLAP_LINES = 1
-DATA_VERSION = "a_chunk800_v1.8"   # v1.8: 빠른 설정 가이드(QSG) 2종 추가 (BROTHER10-PUBLIC-v2)
+DATA_VERSION = "a_chunk800_v1.9"   # v1.9: 레이저 가이드 터치스크린/LCD 경로 적용 모델 줄 · v1.8: 빠른 설정 가이드(QSG) 2종 추가 (BROTHER10-PUBLIC-v2)
 KST = timezone(timedelta(hours=9))
 A_DOCS = ["MAN-INKJET-CVT830"]          # A 담당 (노션 Day 2): 잉크젯. 레이저는 C의 src/laser_chunking.py
 ERROR_ROW_DOCS = {"MAN-INKJET-CVT830"}  # v1.7: 오류 메시지 표 → 메시지별 청크 (레이저는 C와 협의 후)
