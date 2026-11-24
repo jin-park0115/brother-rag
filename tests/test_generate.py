@@ -34,6 +34,11 @@ assert [e["pdf_page"] for e in to_response({"answer": "a", "citations": [1, 2]},
 # 2) 거부면 evidence 비움, 빈 답은 거부로
 assert to_response({"answer": "x", "citations": [1], "abstained": True}, HITS)["evidence"] == []
 assert to_response({"answer": "", "citations": [1]}, HITS)["abstained"] is True
+# 2-1) (11/24 공지) 첫 문장이 '없음'인데 false 로 온 답은 거부로, 부분 답변·미지원 답은 그대로
+assert to_response({"answer": "설명서에는 X의 분당 인쇄 속도가 기재되어 있지 않습니다. 웹사이트를 참조하세요.", "citations": [1], "abstained": False}, HITS)["abstained"] is True
+assert to_response({"answer": "제공된 근거에는 대기 상태 첫 장 출력 시간이 나와 있지 않습니다. 대기 전력은 2.5W입니다.", "citations": [1]}, HITS)["evidence"] == []
+assert to_response({"answer": "네. 자동 양면 팩스 송신을 지원합니다. 다만 최대 매수는 기재되어 있지 않아 확인할 수 없습니다.", "citations": [1]}, HITS)["abstained"] is False
+assert to_response({"answer": "MFC-L2805DW는 자동 양면 스캔을 지원하지 않습니다(적용 모델 목록에서 확인할 수 없음).", "citations": [1]}, HITS)["abstained"] is False
 # 3) qwen3 <think> 제거 + 앞뒤 잡음 속 JSON 파싱
 assert _parse('<think>음..</think>\n결과: {"answer": "b", "citations": [1]}')["answer"] == "b"
 # 4) 근거 없으면 LLM 안 부르고 거부
