@@ -132,24 +132,24 @@ def combine_slots(hybrid_hits, table_hits, reserved=2):
     return final
 
 
-def apply_table_slots(question, models, hybrid_hits, reserved=2):
-    """Return first <=5 evidence items after optional table-row reservation.
-
-    Adds one query embedding request to Hybrid; no document re-embedding.
-    Throws on configuration/index/API errors so caller can fall back safely.
-    """
-    if reserved == 0:
-        return list(hybrid_hits[:5])
+def find_table_hits(question, models):
+    """Search the existing table-row vectors with one query embedding."""
     rows, vectors = _table_data()
     client, _ = _clients()
     response = client.embeddings.create(
         model=os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
         input=question,  # match experiment: original question, not model-stripped
     )
-    table_hits = _table_candidates(
+    return _table_candidates(
         response.data[0].embedding, models or [], rows, vectors, per_model_k=5,
     )
-    return combine_slots(hybrid_hits, table_hits, reserved=reserved)
+
+
+def apply_table_slots(question, models, hybrid_hits, reserved=2):
+    """Return first <=5 evidence items after optional table-row reservation."""
+    if reserved == 0:
+        return list(hybrid_hits[:5])
+    return combine_slots(hybrid_hits, find_table_hits(question, models), reserved=reserved)
 
 
 def prewarm_table_rows():
