@@ -7,6 +7,7 @@ from itertools import chain, zip_longest
 from src import cache
 from src.generate import CFG, NOT_FOUND, SYSTEM, generate
 from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, rerank, system_prompt as rerank_system_prompt
+from src.query_rewrite import rewrite, rewrite_setting
 from src.retriever import retrieve
 
 GEN_MODEL = os.getenv("OPENAI_MODEL", CFG["llms"][CFG["default_llm"]]["model"])
@@ -34,7 +35,7 @@ def cache_settings():
     except Exception:  # 색인 메타를 못 읽어도 답변은 계속 (키에 None)
         data_version = None
     env = sorted((k, v) for k, v in os.environ.items() if k.startswith("RETRIEVAL_"))  # 리랭킹 등 앞으로 생길 스위치 포함
-    return [COLLECTION_NAME, data_version, table_slots(), rerank_setting(), env]
+    return [COLLECTION_NAME, data_version, table_slots(), rerank_setting(), rewrite_setting(), env]
 
 
 UNSUPPORTED ="질문하신 모델은 이번 지원 대상 10개 모델(잉크젯 DCP-T530DW/T730DW/T830DW/T835DW, MFC-T930DW, 레이저 HL-L2464DW, DCP-L2605DW/L2640DW, MFC-L2805DW/L2885DW)에 포함되지 않아 설명서 근거로 답변할 수 없습니다."
@@ -76,7 +77,14 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         mode == "hybrid" and slots == "1" and CFG["max_context_chunks"] == 5
         and rerank_setting() == "1"
     )
-    r = retrieve(question, mode=mode, top_k=POOL_SIZE if rerank_enabled else 5)
+    # 질의 재작성: 리랭킹 후보를 모을 때만. 실패하면 재작성 없이 기존 검색 (답변은 막지 않음)
+    rewrite_debug, rewrite_usage, extra_queries = None, {}, None
+    if rerank_enabled and rewrite_setting() == "1" and question.strip():
+        started = time.perf_counter()
+        extra_queries, rewrite_usage, reason = rewrite(question)
+        rewrite_debug = {"queries": extra_queries, "fallback_reason": reason,
+                         "latency_ms": round((time.perf_counter() - started) * 1000)}
+    r = retrieve(question, mode=mode, top_k=POOL_SIZE if rerank_enabled else 5, extra_queries=extra_queries)
     candidates = r["candidates"]
     # Hybrid uses the same RRF pool at both depths. Keep the original per-model top 5 for fallback.
     hits = interleave([hit for hit in candidates if hit["rank"] <= 5] if rerank_enabled else candidates)
@@ -155,16 +163,19 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
             for model in (r.get("target_models") or [])
         }
         debug["rerank"] = rerank_debug
+    if rewrite_debug is not None:
+        debug["rewrite"] = rewrite_debug
     if with_hits:  # Streamlit 화면에서 후보 원문까지 보여줄 때만 (로그엔 안 넣음)
         debug["hits"] = hits
+    # 재작성 호출 토큰은 실제로 쓴 것이라 거부·캐시 적중 응답에도 포함 (usage = 실제 API 토큰 합계)
     if r["status"] == "unsupported_model":
-        return {"answer": UNSUPPORTED, "evidence": [], "abstained": True, "retrieved_chunk_ids": [], "usage": usage(),
-                "status": "unsupported_model", "debug": debug}
+        return {"answer": UNSUPPORTED, "evidence": [], "abstained": True, "retrieved_chunk_ids": [],
+                "usage": usage(rewrite_usage), "status": "unsupported_model", "debug": debug}
     if not hits:
         # 검색 시스템 오류와 "근거 없음"을 로그에서 구분 (응답은 둘 다 거부)
         status = "retrieval_error" if r["status"] == "retrieval_error" else "abstained"
-        return {"answer": NOT_FOUND, "evidence": [], "abstained": True, "retrieved_chunk_ids": [], "usage": usage(),
-                "status": status, "debug": debug}
+        return {"answer": NOT_FOUND, "evidence": [], "abstained": True, "retrieved_chunk_ids": [],
+                "usage": usage(rewrite_usage), "status": status, "debug": debug}
 
     if rerank_enabled:
         k = rerank_cache_key
@@ -172,11 +183,11 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         k = cache.key(question, [h.get("chunk_id") for h in hits], GEN_MODEL, SYSTEM, settings + [cache_settings()])
         out = cache.get(k)
     if out is not None:
-        out["usage"] = usage(cache_hit=True)
+        out["usage"] = usage(rewrite_usage, cache_hit=True)  # 답변 생성은 캐시, 재작성 호출 토큰만
     else:
         out = generate(question, hits, llm=CFG["default_llm"])
         meta = out.pop("meta", None) or {}
-        for field, tokens in rerank_usage.items():
+        for field, tokens in chain(rerank_usage.items(), rewrite_usage.items()):
             meta[field] = (meta.get(field) or 0) + tokens
         out["usage"] = usage(meta)
         if k is not None:

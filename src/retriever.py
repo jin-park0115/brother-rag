@@ -48,8 +48,52 @@ def _sibling_candidates(search, query, model, k, top_k, seen):
     return out
 
 
-def retrieve(query, target_models=None, mode="vector", top_k=5):
-    """검색 결과를 C에게 전달할 형태로 반환한다."""
+def family_models(query):
+    """모델 코드 없이 '잉크젯'/'레이저' 중 하나만 말한 질문 → 그 제품군 지원 모델 (11/24 Q20: 레이저 양면 행이
+    잉크젯 질문의 후보를 차지). 둘 다 있거나 둘 다 없으면 None(기존처럼 필터 없음)."""
+    ink, laser = "잉크젯" in query, "레이저" in query
+    if ink == laser:
+        return None
+    return [m for m in load_models() if _family(m) == ("inkjet" if ink else "laser")]
+
+
+def fuse(lists, top_k):
+    """원래 질문 후보(lists[0]) + 재작성 검색어 후보를 RRF(k=60)로 합친다.
+    원래 후보는 rank를 그대로 둬서 4+1 복귀 경로(rank <= 5)가 바뀌지 않고, 재작성으로만 찾은 후보는 rank를 top_k 뒤로 둔다."""
+    score, item = {}, {}
+    for lst in lists:
+        for i, c in enumerate(lst):
+            cid = c["chunk_id"]
+            score[cid] = score.get(cid, 0.0) + 1.0 / (60 + i + 1)
+            item.setdefault(cid, c)
+    original = {c["chunk_id"] for c in lists[0]} if lists else set()
+    out, extra = [], 0
+    for cid in sorted(score, key=lambda k: -score[k]):
+        c = item[cid]
+        if cid not in original:
+            extra += 1
+            c = {**c, "rank": top_k + extra, "from_rewrite": True}
+        out.append(c)
+    return out
+
+
+def _search_with_rewrites(search, query, extra_queries, target_models, top_k):
+    """원래 질문 + 재작성 검색어를 같은 모델 필터로 검색해 합친다. 재작성 검색 실패는 무시(원래 결과 유지)."""
+    base = search(question=query, target_models=target_models, top_k=top_k)
+    if not extra_queries:
+        return base
+    lists = [base]
+    for q in extra_queries:
+        try:
+            lists.append(search(question=q, target_models=target_models, top_k=top_k))
+        except Exception:
+            continue
+    return fuse(lists, top_k)
+
+
+def retrieve(query, target_models=None, mode="vector", top_k=5, extra_queries=None):
+    """검색 결과를 C에게 전달할 형태로 반환한다.
+    extra_queries: 질의 재작성 검색어 (리랭킹 후보를 모을 때만 pipeline이 넘김). 모델 필터는 원래 질문 기준."""
 
     result = {
         "query": query,
@@ -89,14 +133,18 @@ def retrieve(query, target_models=None, mode="vector", top_k=5):
 
     # 모델명 없음·모호한 코드는 되물을 수 없으니(질문 1회) 거부하지 않고 모델 필터 없이 검색
     if routing_status in ("missing_model", "ambiguous_model"):
+        family = family_models(query) if routing_status == "missing_model" else None
         try:
-            result["candidates"] = (hybrid_search if mode == "hybrid" else vector_search)(question=query, target_models=None, top_k=top_k)
+            result["candidates"] = _search_with_rewrites(
+                hybrid_search if mode == "hybrid" else vector_search, query, extra_queries, family, top_k)
         except Exception as exc:
             result["status"] = "retrieval_error"
             result["reason"] = type(exc).__name__
             return result
+        if family:
+            result["target_models"] = family  # 사양표 행 슬롯도 같은 제품군에서만
         result["status"] = "retrieved" if result["candidates"] else "abstained"
-        result["reason"] = routing_status
+        result["reason"] = routing_status + ("+family_filter" if family else "")
         return result
 
     if routing_status != "resolved":
@@ -126,11 +174,8 @@ def retrieve(query, target_models=None, mode="vector", top_k=5):
     # 2. 모델별 독립 검색
     try:
         for model in detected_models:
-            candidates = (hybrid_search if mode == "hybrid" else vector_search)(
-                question=query,
-                target_models=[model],
-                top_k=top_k,
-            )
+            candidates = _search_with_rewrites(
+                hybrid_search if mode == "hybrid" else vector_search, query, extra_queries, [model], top_k)
 
             for candidate in candidates:
                 candidate["target_model"] = model
