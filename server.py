@@ -36,7 +36,8 @@ app = FastAPI()
 @app.on_event("startup")
 async def _prewarm_table_rows_at_startup():
     """Preload table-row vectors only when table slots are enabled."""
-    if os.getenv("RETRIEVAL_TABLE_SLOTS", "0") not in ("1", "2"):
+    from src.pipeline import table_slots
+    if table_slots() not in ("1", "2"):
         return
     try:
         from src.table_row_slots import prewarm_table_rows
