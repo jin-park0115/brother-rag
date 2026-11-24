@@ -10,7 +10,7 @@ import os
 from src.generate import _client
 
 REWRITE_ENV = "RETRIEVAL_REWRITE"   # RETRIEVAL_ 로 시작 → 답변 캐시 키에 자동 포함
-DEFAULT_REWRITE = "1"               # 환경 변수 없이 띄워도 켜짐 (4차 제출 설정). 0이면 꺼짐
+DEFAULT_REWRITE = "0"               # 4차는 OFF(팀 결정 11/24: Q11·PA10 흔들림). 5차에 "원래 후보 보존" 방식으로 비교 후 켤 예정
 MODEL = "gpt-6-luna"
 TIMEOUT_S = 8.0
 MAX_QUERIES = 3
