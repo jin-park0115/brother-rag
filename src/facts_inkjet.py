@@ -13,7 +13,7 @@ import pymupdf
 ROOT = Path(__file__).resolve().parents[1]
 DOC = "MAN-INKJET-CVT830"
 OFF = 6
-DV = "a_chunk800_v1.8"
+DV = "a_chunk800_v1.9"
 INK = ["DCP-T530DW", "DCP-T730DW", "DCP-T830DW", "DCP-T835DW", "MFC-T930DW"]
 
 def claim(value, unit, page, chunk_id, quote, condition=None, footnote=None, section=None, row=None):
