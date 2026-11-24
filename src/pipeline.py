@@ -6,7 +6,7 @@ from itertools import chain, zip_longest
 
 from src import cache
 from src.generate import CFG, NOT_FOUND, SYSTEM, generate
-from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, PROMPT as RERANK_PROMPT, rerank
+from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, rerank, system_prompt as rerank_system_prompt
 from src.retriever import retrieve
 
 GEN_MODEL = os.getenv("OPENAI_MODEL", CFG["llms"][CFG["default_llm"]]["model"])
@@ -109,7 +109,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                     if version:
                         rerank_cache_key = cache.key(
                             question, candidate_ids + [row["chunk_id"]], GEN_MODEL,
-                            SYSTEM + "\n" + RERANK_PROMPT,
+                            SYSTEM + "\n" + rerank_system_prompt(pool),
                             settings + [cache_settings(), version, RERANK_MODEL, "hybrid-4+1-rerank"],
                         )
                         out = cache.get(rerank_cache_key)
@@ -133,6 +133,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                         else:
                             hits = selected + [row]
     debug = {"retrieval_status": r["status"], "reason": r.get("reason"), "target_models": r.get("target_models"),
+             "sibling_error": r.get("sibling_error"),
              "candidates": [[h.get("chunk_id"), h.get("source_pdf_page"), round(float(h.get("score", 0)), 4)] for h in hits]}
     if slots in ("1", "2") and mode == "hybrid":
         debug["table_slots_requested"] = int(slots)

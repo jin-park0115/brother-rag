@@ -136,18 +136,25 @@ def retrieve(query, target_models=None, mode="vector", top_k=5):
 
             result["candidates"].extend(candidates)
 
-        # 3. 같은 제품군 보조 후보 (리랭킹 후보를 모을 때만)
-        k = sibling_k()
-        if k and mode == "hybrid" and top_k > FALLBACK_DEPTH:
-            seen = {c["chunk_id"] for c in result["candidates"]}
-            for model in detected_models:
-                result["candidates"].extend(_sibling_candidates(hybrid_search, query, model, k, top_k, seen))
-
     except Exception as exc:
         result["status"] = "retrieval_error"
         result["reason"] = type(exc).__name__
         result["candidates"] = []
         return result
+
+    # 3. 같은 제품군 보조 후보 (리랭킹 후보를 모을 때만, K=0이면 아무것도 안 함)
+    # 보조 검색은 본 검색과 예외를 분리: 실패해도 본 검색 결과는 그대로 쓰고 이유만 남긴다 (#51 리뷰)
+    k = sibling_k()
+    if k and mode == "hybrid" and top_k > FALLBACK_DEPTH and result["candidates"]:
+        seen = {c["chunk_id"] for c in result["candidates"]}
+        try:
+            extra = []
+            for model in detected_models:
+                extra.extend(_sibling_candidates(hybrid_search, query, model, k, top_k, seen))
+        except Exception as exc:
+            result["sibling_error"] = type(exc).__name__
+        else:
+            result["candidates"].extend(extra)
 
     # 4. 검색 결과 상태
     if result["candidates"]:
