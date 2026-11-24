@@ -14,8 +14,15 @@ EMBED_MODEL = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
 DEFAULT_TABLE_SLOTS = "1"  # 4차(11/24): Hybrid 4 + 사양표 행 1 ("4+1"). 0이면 순수 Hybrid 5
 
 
+DEFAULT_RERANK = "1"  # 4차(11/24): Hybrid 후보 20 → gpt-6-luna 리랭킹 4 + 사양표 행 1. 0이면 4+1만
+
+
 def table_slots():
     return os.getenv("RETRIEVAL_TABLE_SLOTS", DEFAULT_TABLE_SLOTS)
+
+
+def rerank_setting():
+    return os.getenv("RETRIEVAL_RERANK", DEFAULT_RERANK)
 
 
 def cache_settings():
@@ -27,7 +34,7 @@ def cache_settings():
     except Exception:  # 색인 메타를 못 읽어도 답변은 계속 (키에 None)
         data_version = None
     env = sorted((k, v) for k, v in os.environ.items() if k.startswith("RETRIEVAL_"))  # 리랭킹 등 앞으로 생길 스위치 포함
-    return [COLLECTION_NAME, data_version, table_slots(), env]
+    return [COLLECTION_NAME, data_version, table_slots(), rerank_setting(), env]
 
 
 UNSUPPORTED ="질문하신 모델은 이번 지원 대상 10개 모델(잉크젯 DCP-T530DW/T730DW/T830DW/T835DW, MFC-T930DW, 레이저 HL-L2464DW, DCP-L2605DW/L2640DW, MFC-L2805DW/L2885DW)에 포함되지 않아 설명서 근거로 답변할 수 없습니다."
@@ -58,7 +65,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     slots = table_slots()
     rerank_enabled = (
         mode == "hybrid" and slots == "1" and CFG["max_context_chunks"] == 5
-        and os.getenv("RETRIEVAL_RERANK", "0") == "1"
+        and rerank_setting() == "1"
     )
     r = retrieve(question, mode=mode, top_k=POOL_SIZE if rerank_enabled else 5)
     candidates = r["candidates"]
