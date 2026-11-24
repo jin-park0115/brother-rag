@@ -6,7 +6,7 @@ from itertools import chain, zip_longest
 
 from src import cache
 from src.generate import CFG, NOT_FOUND, SYSTEM, generate
-from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, PROMPT as RERANK_PROMPT, rerank
+from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, rerank, system_prompt as rerank_system_prompt
 from src.retriever import retrieve
 
 GEN_MODEL = os.getenv("OPENAI_MODEL", CFG["llms"][CFG["default_llm"]]["model"])
@@ -61,6 +61,15 @@ def interleave(candidates):
     return out
 
 
+def rerank_pool(candidates, row=None):
+    """리랭킹 후보 POOL_SIZE개. 같은 제품군 보조 후보(outside_target, retriever RETRIEVAL_SIBLING_K)는
+    interleave 뒤로 밀려 잘리지 않게 자리를 먼저 확보한다. 사양표 행(row)은 따로 1칸이라 후보에서 뺀다."""
+    outside = [hit for hit in candidates if hit.get("outside_target")]
+    own = [hit for hit in candidates if not hit.get("outside_target")]
+    pool = interleave(own)[:POOL_SIZE - len(outside)] + outside
+    return [hit for hit in pool if not row or hit["chunk_id"] != row["chunk_id"]]
+
+
 def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False) -> dict:
     slots = table_slots()
     rerank_enabled = (
@@ -91,8 +100,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         else:
             if rerank_enabled:
                 row = next((hit for hit in table_hits if hit.get("chunk_id")), None)
-                pool = interleave(candidates)[:POOL_SIZE]
-                pool = [hit for hit in pool if not row or hit["chunk_id"] != row["chunk_id"]]
+                pool = rerank_pool(candidates, row)
                 candidate_ids = [hit["chunk_id"] for hit in pool]
                 rerank_debug = {
                     "candidate_ids": candidate_ids,
@@ -108,7 +116,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                     if version:
                         rerank_cache_key = cache.key(
                             question, candidate_ids + [row["chunk_id"]], GEN_MODEL,
-                            SYSTEM + "\n" + RERANK_PROMPT,
+                            SYSTEM + "\n" + rerank_system_prompt(pool),
                             settings + [cache_settings(), version, RERANK_MODEL, "hybrid-4+1-rerank"],
                         )
                         out = cache.get(rerank_cache_key)
@@ -132,6 +140,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                         else:
                             hits = selected + [row]
     debug = {"retrieval_status": r["status"], "reason": r.get("reason"), "target_models": r.get("target_models"),
+             "sibling_error": r.get("sibling_error"),
              "candidates": [[h.get("chunk_id"), h.get("source_pdf_page"), round(float(h.get("score", 0)), 4)] for h in hits]}
     if slots in ("1", "2") and mode == "hybrid":
         debug["table_slots_requested"] = int(slots)
