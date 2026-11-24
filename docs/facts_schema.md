@@ -16,7 +16,7 @@
 | `attribute` | str | 항목 (예: `ADF 길이`, `최대 용지 용량`, `지원 모델`) |
 | `fact_type` | str | `spec_value`(수치·값) / `availability`(적용 모델 목록에 있는지) |
 | `applies_to` | list | 이 사실이 적용되는 **대상 10개 중** 모델 |
-| `not_listed` | list | `availability`일 때 같은 문서 대상 모델 중 **적용 목록에 없는** 모델 ("미지원"이 아니라 "목록에 없음") |
+| `not_listed` | list | `availability`일 때 같은 문서 대상 모델 중 **적용 목록에 없는** 모델 (공식 DEV-06 기준: 적용 목록에 없음 = 지원하지 않음. 근거를 인용해 답하는 경우이며 거절이 아님) |
 | `claims` | list | 근거별 주장 (아래). 상충이면 2개 이상 |
 | `verification_status` | str | `verified` / `conflicting_sources` / `unverified` |
 | `note` | str\|null | 답변 시 주의점 (예: "두 근거를 함께 제시") |
