@@ -27,6 +27,11 @@ QSG_DOCS = {
     "QSG-INKJET-CVT830": {"layout": "flow", "family": "잉크젯"},
     "QSG-LASER-CVL2480": {"layout": "grid", "family": "레이저"},
 }
+# 레이저 가이드 5단계(언어)·8단계(수동 무선)의 '터치스크린 모델 / LCD 모델' 경로가 어느 대상 모델인지 (v1.9)
+# 가이드에는 모델 목록이 없어서 설명서 사양으로 채움: 대상 5모델 중 터치스크린(2.7인치)은 MFC-L2885DW뿐, 나머지는 2줄 LCD
+SCREEN_SOURCE = "사용자 설명서 MAN-LASER-CVL2508 622쪽 LCD 사양"
+SCREEN_TYPE = {"QSG-LASER-CVL2480": {"터치스크린": ["MFC-L2885DW"],
+                                     "LCD": ["HL-L2464DW", "DCP-L2605DW", "DCP-L2640DW", "MFC-L2805DW"]}}
 MAX_CHARS = 800
 NOISE = re.compile(r"^(\d{1,2}|KO|KOR|다음 열에서 계속|[«»•]|[a-z]|D0\w+-\d+|버전 \w+|©.*)$")   # 그림 번호·쪽 번호·문서 코드·판권
 
@@ -156,6 +161,29 @@ def _split_by_model_type(body):
     return out
 
 
+def _screen_lines(doc_id, sub, body, targets):
+    """'터치스크린 모델 / LCD 모델' 경로 → 적용 모델 줄. 나눈 청크(5단계)는 그 경로만, 안 나눈 청크(8단계)는 소제목별로"""
+    types = SCREEN_TYPE.get(doc_id)
+    if not types:
+        return []
+    kind = sub.replace(" 모델", "")
+    if kind in types:
+        inc = [m for m in targets if m in types[kind]]
+        exc = [m for m in targets if m not in inc]
+        return [f"이 경로({sub})의 적용 모델(대상 모델 중): {', '.join(inc)}",
+                f"이 경로를 따르지 않는 대상 모델: {', '.join(exc) or '없음'}",
+                f"(화면 종류 근거: {SCREEN_SOURCE})"]
+    out = []
+    for name in dict.fromkeys(m.group(1).strip() for ln in body
+                              for m in [re.search(r"([^•■]+?) 모델의 경우\s*:", ln["t"])] if m):
+        name = re.sub(r"^\W+", "", name)
+        kind, fam = name.split()[0], (name.split()[1] if len(name.split()) > 1 else "")
+        if kind in types:
+            models = [m for m in targets if m in types[kind] and m.startswith(fam)]
+            out.append(f"'{name} 모델의 경우' 적용 모델(대상 모델 중): {', '.join(models)}")
+    return out + [f"(화면 종류 근거: {SCREEN_SOURCE})"] if out else []
+
+
 def chunk_qsg(doc_id):
     spec = QSG_DOCS[doc_id]
     man = next(d for d in A.MANIFEST["documents"] if d["document_id"] == doc_id)
@@ -192,6 +220,7 @@ def chunk_qsg(doc_id):
                 header = f"[빠른 설정 가이드({spec['family']}) > {sub_label}]"
                 extra = [f"경로 {k}의 적용 모델(대상 모델 중): {', '.join(v)}" for k, v in paths.items()
                          if any(ln["t"] == k for ln in sub_body)]
+                extra += _screen_lines(doc_id, sub, sub_body, targets)
                 parts, buf = [], []
                 for ln in sub_body:
                     if buf and sum(len(x) for x in buf) + len(ln["t"]) > MAX_CHARS - len(header):

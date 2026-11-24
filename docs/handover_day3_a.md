@@ -1,17 +1,18 @@
-# A → B·C 인계 (Day 3, 11/24) — v1.8 + 3차 회귀 기준
+# A → B·C 인계 (Day 3, 11/24) — v1.9 + 3차 회귀 기준
 
-## 1. v1.8 청크 대조 (`python src/chunking.py` 결과 = `chunks.meta.json`)
+## 1. v1.9 청크 대조 (`python src/chunking.py` 결과 = `chunks.meta.json`)
 
 | 문서 | 청크 수 | data_version | 청킹 |
 |---|---|---|---|
-| MAN-INKJET-CVT830 | 746 | a_chunk800_v1.8 | `src/chunking.py` (A) |
-| MAN-LASER-CVL2508 | 985 | c_laser_v3 (#37 머지 후 c_laser_v3+a_chunk800_v1.8) | `src/laser_chunking.py` (C) |
-| QSG-INKJET-CVT830 | 19 | a_chunk800_v1.8 | `src/qsg_chunking.py` (A) |
-| QSG-LASER-CVL2480 | 11 | a_chunk800_v1.8 | `src/qsg_chunking.py` (A) |
+| MAN-INKJET-CVT830 | 746 | a_chunk800_v1.9 | `src/chunking.py` (A) |
+| MAN-LASER-CVL2508 | 985 | c_laser_v3 (#37 머지 후 c_laser_v3+a_chunk800_v1.9) | `src/laser_chunking.py` (C) |
+| QSG-INKJET-CVT830 | 19 | a_chunk800_v1.9 | `src/qsg_chunking.py` (A) |
+| QSG-LASER-CVL2480 | 11 | a_chunk800_v1.9 | `src/qsg_chunking.py` (A) |
 | **합계** | **1,761** | | |
 
 - chunk_type: section 1,465 · table_row 190 · error_message 76 · quick_setup 30
 - 모든 청크의 applicable_models는 대상 10종 안. chunk_id 중복 0 (통합 검사 통과)
+- v1.9 (v1.8 대비): 레이저 가이드 `QSG-LASER-CVL2480#p2#01`(5단계 터치스크린)·`#p2#02`(5단계 LCD)·`#p2#05`(8단계 수동 무선)에 경로별 적용 모델 줄 추가 — 터치스크린 = MFC-L2885DW, LCD = HL-L2464DW·DCP-L2605DW·DCP-L2640DW·MFC-L2805DW (근거: 설명서 622쪽 LCD 사양). 청크 ID·개수 변화 없음
 - 가이드 PDF가 `data/raw/`에 없으면 경고 후 가이드만 빠짐 → 청크 수가 1,731이면 PDF 위치 확인
 
 ## 2. 가이드 대표 청크 (3차 회귀 테스트용)
