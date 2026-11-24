@@ -39,7 +39,7 @@ DOCS = list(SCOPE["page_offset"])
 MODEL_RE = re.compile(r"(?:DCP|MFC|HL)-[TL]\d{3,4}[A-Z]{0,4}")
 MAX_CHARS = 800
 OVERLAP_LINES = 1
-DATA_VERSION = "a_chunk800_v1.7"
+DATA_VERSION = "a_chunk800_v1.8"   # v1.8: 빠른 설정 가이드(QSG) 2종 추가 (BROTHER10-PUBLIC-v2)
 KST = timezone(timedelta(hours=9))
 A_DOCS = ["MAN-INKJET-CVT830"]          # A 담당 (노션 Day 2): 잉크젯. 레이저는 C의 src/laser_chunking.py
 ERROR_ROW_DOCS = {"MAN-INKJET-CVT830"}  # v1.7: 오류 메시지 표 → 메시지별 청크 (레이저는 C와 협의 후)
@@ -520,7 +520,15 @@ def main(out=ROOT / "data/processed/chunks.jsonl"):
         assert all(c["document_id"] == "MAN-LASER-CVL2508" for c in laser), "chunks_laser.jsonl에 레이저 외 문서"
     else:
         print(f"⚠️ {LASER_FILE.name} 없음 → 잉크젯만 저장 (C: python src/laser_chunking.py)")
-    allc = inkjet + laser
+    from qsg_chunking import QSG_DOCS, chunk_qsg   # v1.8: 빠른 설정 가이드 2종 (A)
+    qsg = []
+    for d in QSG_DOCS:
+        if (ROOT / f"data/raw/{d}.pdf").exists():
+            qsg += chunk_qsg(d)
+        else:
+            print(f"⚠️ data/raw/{d}.pdf 없음 → 빠른 설정 가이드 제외 (공지 Day-2 링크에서 받아 저장)")
+    check(qsg, "빠른 설정 가이드") if qsg else None
+    allc = inkjet + laser + qsg
     check(allc, "통합")
     with out.open("w", encoding="utf-8") as f:
         for c in allc:
@@ -529,9 +537,11 @@ def main(out=ROOT / "data/processed/chunks.jsonl"):
     meta = {   # B 인계용: 생성 시각·청크 수·스키마 버전 (노션 Day 2)
         "generated_at": datetime.now(KST).isoformat(timespec="seconds"),
         "data_version": {"MAN-INKJET-CVT830": DATA_VERSION,
-                         "MAN-LASER-CVL2508": sorted({c.get("data_version") for c in laser}) or None},
+                         "MAN-LASER-CVL2508": sorted({c.get("data_version") for c in laser}) or None,
+                         **{d: DATA_VERSION for d in sorted({c["document_id"] for c in qsg})}},
         "schema": "docs/interfaces.md A→B 청크 v1",
-        "chunker": {"MAN-INKJET-CVT830": "src/chunking.py (A)", "MAN-LASER-CVL2508": "src/laser_chunking.py (C)"},
+        "chunker": {"MAN-INKJET-CVT830": "src/chunking.py (A)", "MAN-LASER-CVL2508": "src/laser_chunking.py (C)",
+                    "QSG-INKJET-CVT830": "src/qsg_chunking.py (A)", "QSG-LASER-CVL2480": "src/qsg_chunking.py (A)"},
         "params": {"max_chars": MAX_CHARS, "overlap_lines": OVERLAP_LINES, "min_tail_chars": MIN_CHARS},
         "chunk_count": len(allc),
         "by_document": {d: sum(c["document_id"] == d for c in allc) for d in DOCS},
@@ -545,7 +555,7 @@ def main(out=ROOT / "data/processed/chunks.jsonl"):
         "source_sha256": {d["document_id"]: d["sha256"] for d in MANIFEST["documents"]},
     }
     out.with_suffix(".meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"잉크젯 {len(inkjet)} + 레이저 {len(laser)} = {len(allc)} chunks → {out} (+ {ink_file.name}, {out.with_suffix('.meta.json').name})")
+    print(f"잉크젯 {len(inkjet)} + 레이저 {len(laser)} + 빠른 설정 가이드 {len(qsg)} = {len(allc)} chunks → {out} (+ {ink_file.name}, {out.with_suffix('.meta.json').name})")
 
 
 if __name__ == "__main__":

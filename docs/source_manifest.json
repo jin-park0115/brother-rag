@@ -1,5 +1,5 @@
 {
-  "dataset_version": "BROTHER10-PUBLIC-v1",
+  "dataset_version": "BROTHER10-PUBLIC-v2",
   "documents": [
     {
       "document_id": "MAN-INKJET-CVT830",
@@ -7,7 +7,13 @@
       "pages": 466,
       "url": "https://support.brother.com/g/s/id/htmldoc/mfc/cv_dcpt830dw/kor/PDF/PDF.pdf",
       "sha256": "8887de50224f50958ce4652873feb1761904176854e3f70517e6710a9d401287",
-      "products": ["DCP-T530DW", "DCP-T730DW", "DCP-T830DW", "DCP-T835DW", "MFC-T930DW"],
+      "products": [
+        "DCP-T530DW",
+        "DCP-T730DW",
+        "DCP-T830DW",
+        "DCP-T835DW",
+        "MFC-T930DW"
+      ],
       "version": "KOR 버전 0",
       "pdf_created_at": "2024-11-26T17:39:15+09:00",
       "copyright": "© 2024",
@@ -20,12 +26,56 @@
       "pages": 633,
       "url": "https://support.brother.com/g/s/id/htmldoc/mfc/cv_dcpl2508dw/kor/PDF/PDF.pdf",
       "sha256": "b53fe97856ebb4cf5c7c1a1f0c21893452bd70337363a4e16e4f5b64e0992280",
-      "products": ["HL-L2464DW", "DCP-L2605DW", "DCP-L2640DW", "MFC-L2805DW", "MFC-L2885DW"],
+      "products": [
+        "HL-L2464DW",
+        "DCP-L2605DW",
+        "DCP-L2640DW",
+        "MFC-L2805DW",
+        "MFC-L2885DW"
+      ],
       "version": "KOR 버전 0",
       "pdf_created_at": "2023-10-19T19:46:01+09:00",
       "copyright": "© 2023",
       "collected_at": "2026-11-23T09:12:52+09:00",
       "verified_by": "A (page count·SHA-256 re-checked 2026-11-23)"
+    },
+    {
+      "document_id": "QSG-INKJET-CVT830",
+      "file": "data/raw/QSG-INKJET-CVT830.pdf",
+      "pages": 7,
+      "bytes": 8463180,
+      "url": "https://download.brother.com/welcome/doc101574/cv_dcpt830dw_kor_qsg_a.pdf",
+      "sha256": "9c48b9b77861f38384c260dc3156bbc616ab35d113d21de8aad74b7b90891c10",
+      "products": [
+        "DCP-T530DW",
+        "DCP-T730DW",
+        "DCP-T830DW",
+        "DCP-T835DW",
+        "MFC-T930DW"
+      ],
+      "version": "KOR 버전 A (D030BC001-01)",
+      "pdf_created_at": "2026-02-18T16:49:07Z",
+      "collected_at": "2026-11-23T19:00:00+09:00",
+      "verified_by": "A (page count·bytes·SHA-256 = 공지 Day-2 값과 일치, 2026-11-23)"
+    },
+    {
+      "document_id": "QSG-LASER-CVL2480",
+      "file": "data/raw/QSG-LASER-CVL2480.pdf",
+      "pages": 2,
+      "bytes": 2087017,
+      "url": "https://download.brother.com/welcome/doc101432/cv_hll2480dw_kor_qsg.pdf",
+      "sha256": "46ae3f930e39901434c11ebaf7dd18d31102f2bff567b783cf2aa074eb1ee43b",
+      "products": [
+        "HL-L2464DW",
+        "DCP-L2605DW",
+        "DCP-L2640DW",
+        "MFC-L2805DW",
+        "MFC-L2885DW"
+      ],
+      "version": "KOR 버전 0 (D02WJC001-00)",
+      "pdf_created_at": "2023-07-12T18:16:43+09:00",
+      "collected_at": "2026-11-23T19:00:00+09:00",
+      "verified_by": "A (page count·bytes·SHA-256 = 공지 Day-2 값과 일치, 2026-11-23)"
     }
   ]
 }
