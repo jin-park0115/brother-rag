@@ -17,7 +17,7 @@ from fastapi.concurrency import run_in_threadpool
 from src.generate import NOT_FOUND as FALLBACK
 from src.pipeline import answer_question, usage as base_usage
 
-DOC_IDS = {"MAN-INKJET-CVT830", "MAN-LASER-CVL2508"}
+DOC_IDS = {"MAN-INKJET-CVT830", "MAN-LASER-CVL2508", "QSG-INKJET-CVT830", "QSG-LASER-CVL2480"}  # 11/24부터 빠른 설정 가이드 2종 포함
 TIME_BUDGET_S = 50  # Runner 제한 60초 - 네트워크/터널 여유
 MAX_BYTES = 60_000  # 규격 64KB 이하
 
