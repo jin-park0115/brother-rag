@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 
 from src.generate import _client
 
@@ -30,7 +31,7 @@ def system_prompt(candidates):
     return PROMPT
 
 
-def _candidate(hit, with_outside=False):
+def _candidate(hit, with_outside=False, variant=""):
     content = hit.get("content") or ""
     if len(content) > MAX_BODY_CHARS:
         separator = "\n…\n"
@@ -48,6 +49,11 @@ def _candidate(hit, with_outside=False):
         "row_models": hit.get("row_models") or [],
         "content": content,
     }
+    if hit.get("outside_target"):
+        if variant == "A":
+            item["content"] = (hit.get("content") or "")[:150]
+        elif variant == "B":
+            item.pop("content")
     if with_outside:   # 보조 후보가 있을 때만 필드 추가 (없으면 기존 입력과 같음)
         item["outside_target_model"] = bool(hit.get("outside_target"))
     return item
@@ -55,6 +61,7 @@ def _candidate(hit, with_outside=False):
 
 def rerank(question, candidates):
     """Return (chosen hits, actual usage, fallback reason)."""
+    variant = os.getenv("RETRIEVAL_RERANK_VARIANT", "")
     with_outside = any(hit.get("outside_target") for hit in candidates)
     try:
         client, _ = _client("openai")
@@ -65,7 +72,7 @@ def rerank(question, candidates):
                 {"role": "system", "content": system_prompt(candidates)},
                 {"role": "user", "content": json.dumps({
                     "question": question,
-                    "candidates": [_candidate(hit, with_outside) for hit in candidates],
+                    "candidates": [_candidate(hit, with_outside, variant) for hit in candidates],
                 }, ensure_ascii=False)},
             ],
         )

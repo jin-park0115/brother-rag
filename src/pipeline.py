@@ -73,6 +73,12 @@ def rerank_pool(candidates, row=None):
 
 def rerank_input_pool(pool):
     """Keep the retrieval pool intact and reserve space for sibling hits."""
+    variant = os.getenv("RETRIEVAL_RERANK_VARIANT", "")
+    if variant in ("A", "B"):
+        direct = [hit for hit in pool if not hit.get("outside_target")]
+        outside = [hit for hit in pool if hit.get("outside_target")]
+        return direct[:15] + outside[:2 if variant == "A" else 4]
+
     limit = int(os.getenv("RETRIEVAL_RERANK_INPUT_LIMIT", str(POOL_SIZE)))
     if not GENERAL_SLOTS <= limit <= POOL_SIZE:
         raise ValueError("RETRIEVAL_RERANK_INPUT_LIMIT is outside the supported range")
