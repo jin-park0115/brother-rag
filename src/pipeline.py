@@ -6,7 +6,7 @@ from itertools import chain, zip_longest
 
 from src import cache
 from src.generate import CFG, NOT_FOUND, SYSTEM, generate
-from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, rerank, system_prompt as rerank_system_prompt
+from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, rerank, rerank_variant, system_prompt as rerank_system_prompt
 from src.query_rewrite import rewrite, rewrite_setting
 from src.retriever import retrieve
 
@@ -73,7 +73,7 @@ def rerank_pool(candidates, row=None):
 
 def rerank_input_pool(pool):
     """Keep the retrieval pool intact and reserve space for sibling hits."""
-    variant = os.getenv("RETRIEVAL_RERANK_VARIANT", "")
+    variant = rerank_variant()
     if variant in ("A", "B"):
         direct = [hit for hit in pool if not hit.get("outside_target")]
         outside = [hit for hit in pool if hit.get("outside_target")]

@@ -11,6 +11,13 @@ GENERAL_SLOTS = 4
 MODEL = "gpt-6-luna"
 TIMEOUT_S = 10.0
 MAX_BODY_CHARS = 600
+# 6차(11/25): 리랭크 경량화 기본값. A = 일반 후보 15 + 보조 후보 2(본문 150자), B = 일반 15 + 보조 4(본문 없이 메타데이터).
+# 환경변수 RETRIEVAL_RERANK_VARIANT로 덮어쓸 수 있고, 빈 문자열이면 기존 방식(RETRIEVAL_RERANK_INPUT_LIMIT, 기본 20).
+DEFAULT_RERANK_VARIANT = "A"
+
+
+def rerank_variant():
+    return os.getenv("RETRIEVAL_RERANK_VARIANT", DEFAULT_RERANK_VARIANT)
 LOGGER = logging.getLogger(__name__)
 PROMPT = """Brother 프린터 설명서 검색 결과를 정렬한다.
 질문의 모델, 실제로 묻는 기능, 요청한 조건에 직접 답하는 근거를 우선한다.
@@ -61,7 +68,7 @@ def _candidate(hit, with_outside=False, variant=""):
 
 def rerank(question, candidates):
     """Return (chosen hits, actual usage, fallback reason)."""
-    variant = os.getenv("RETRIEVAL_RERANK_VARIANT", "")
+    variant = rerank_variant()
     with_outside = any(hit.get("outside_target") for hit in candidates)
     try:
         client, _ = _client("openai")
