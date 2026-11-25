@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 
 from src.generate import _client
 
@@ -9,7 +10,14 @@ POOL_SIZE = 20
 GENERAL_SLOTS = 4
 MODEL = "gpt-6-luna"
 TIMEOUT_S = 10.0
-MAX_BODY_CHARS = 600
+MAX_BODY_CHARS = 400  # 6차: 리랭크 후보 본문 (원래 600, 200은 정확도 하락)
+# 6차(11/25): 리랭크 경량화 기본값. A = 일반 후보 15 + 보조 후보 2(본문 150자), B = 일반 15 + 보조 4(본문 없이 메타데이터).
+# 환경변수 RETRIEVAL_RERANK_VARIANT로 덮어쓸 수 있고, 빈 문자열이면 기존 방식(RETRIEVAL_RERANK_INPUT_LIMIT, 기본 20).
+DEFAULT_RERANK_VARIANT = "A"
+
+
+def rerank_variant():
+    return os.getenv("RETRIEVAL_RERANK_VARIANT", DEFAULT_RERANK_VARIANT)
 LOGGER = logging.getLogger(__name__)
 PROMPT = """Brother 프린터 설명서 검색 결과를 정렬한다.
 질문의 모델, 실제로 묻는 기능, 요청한 조건에 직접 답하는 근거를 우선한다.
@@ -30,24 +38,25 @@ def system_prompt(candidates):
     return PROMPT
 
 
-def _candidate(hit, with_outside=False):
+def _candidate(hit, with_outside=False, variant=""):
     content = hit.get("content") or ""
     if len(content) > MAX_BODY_CHARS:
         separator = "\n…\n"
-        head_chars = 450
+        head_chars = 300
         tail_chars = MAX_BODY_CHARS - head_chars - len(separator)
         content = content[:head_chars] + separator + content[-tail_chars:]
-    item = {
-        "chunk_id": hit["chunk_id"],
-        "title": hit.get("title"),
-        "section": hit.get("section"),
-        "document_id": hit.get("document_id"),
-        "pdf_page": hit.get("source_pdf_page"),
-        "target_model": hit.get("target_model"),
-        "applicable_models": hit.get("applicable_models") or [],
-        "row_models": hit.get("row_models") or [],
-        "content": content,
-    }
+    # 6차 토큰 절감: 본문 첫 줄 [문서 > 절 경로]와 chunk_id(문서·쪽)에 이미 있는 title·section·document_id·pdf_page는 뺀다
+    item = {"chunk_id": hit["chunk_id"], "applicable_models": hit.get("applicable_models") or []}
+    if hit.get("row_models"):
+        item["row_models"] = hit["row_models"]
+    if hit.get("target_model"):
+        item["target_model"] = hit["target_model"]
+    item["content"] = (hit.get("content") or "")[:120]   # 초경량: 본문 첫 줄(절 경로)+앞부분만
+    if hit.get("outside_target"):
+        if variant == "A":
+            item["content"] = (hit.get("content") or "")[:150]
+        elif variant == "B":
+            item.pop("content")
     if with_outside:   # 보조 후보가 있을 때만 필드 추가 (없으면 기존 입력과 같음)
         item["outside_target_model"] = bool(hit.get("outside_target"))
     return item
@@ -55,18 +64,20 @@ def _candidate(hit, with_outside=False):
 
 def rerank(question, candidates):
     """Return (chosen hits, actual usage, fallback reason)."""
+    variant = rerank_variant()
     with_outside = any(hit.get("outside_target") for hit in candidates)
     try:
         client, _ = _client("openai")
         response = client.with_options(timeout=TIMEOUT_S).chat.completions.create(
             model=MODEL,
             response_format={"type": "json_object"},
+            reasoning_effort="none",   # 6차: 순서만 고르는 작업이라 추론 토큰 최소화 (지원값 none/low/medium/high)
             messages=[
                 {"role": "system", "content": system_prompt(candidates)},
                 {"role": "user", "content": json.dumps({
                     "question": question,
-                    "candidates": [_candidate(hit, with_outside) for hit in candidates],
-                }, ensure_ascii=False)},
+                    "candidates": [_candidate(hit, with_outside, variant) for hit in candidates],
+                }, ensure_ascii=False, separators=(",", ":"))},
             ],
         )
     except Exception as exc:
