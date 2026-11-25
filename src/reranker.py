@@ -10,7 +10,7 @@ POOL_SIZE = 20
 GENERAL_SLOTS = 4
 MODEL = "gpt-6-luna"
 TIMEOUT_S = 10.0
-MAX_BODY_CHARS = 600
+MAX_BODY_CHARS = 400  # 6차: 리랭크 후보 본문 (원래 600, 200은 정확도 하락)
 # 6차(11/25): 리랭크 경량화 기본값. A = 일반 후보 15 + 보조 후보 2(본문 150자), B = 일반 15 + 보조 4(본문 없이 메타데이터).
 # 환경변수 RETRIEVAL_RERANK_VARIANT로 덮어쓸 수 있고, 빈 문자열이면 기존 방식(RETRIEVAL_RERANK_INPUT_LIMIT, 기본 20).
 DEFAULT_RERANK_VARIANT = "A"
@@ -42,7 +42,7 @@ def _candidate(hit, with_outside=False, variant=""):
     content = hit.get("content") or ""
     if len(content) > MAX_BODY_CHARS:
         separator = "\n…\n"
-        head_chars = 450
+        head_chars = 300
         tail_chars = MAX_BODY_CHARS - head_chars - len(separator)
         content = content[:head_chars] + separator + content[-tail_chars:]
     item = {
