@@ -71,6 +71,27 @@ def rerank_pool(candidates, row=None):
     return [hit for hit in pool if not row or hit["chunk_id"] != row["chunk_id"]]
 
 
+def rerank_input_pool(pool):
+    """Keep the retrieval pool intact and reserve space for sibling hits."""
+    limit = int(os.getenv("RETRIEVAL_RERANK_INPUT_LIMIT", str(POOL_SIZE)))
+    if not GENERAL_SLOTS <= limit <= POOL_SIZE:
+        raise ValueError("RETRIEVAL_RERANK_INPUT_LIMIT is outside the supported range")
+    outside_count = sum(bool(hit.get("outside_target")) for hit in pool)
+    direct_remaining = limit - outside_count
+    if len(pool) <= limit:
+        return pool
+    if direct_remaining < GENERAL_SLOTS:
+        raise ValueError("Not enough reranker slots for direct candidates")
+    selected = []
+    for hit in pool:
+        if hit.get("outside_target"):
+            selected.append(hit)
+        elif direct_remaining > 0:
+            selected.append(hit)
+            direct_remaining -= 1
+    return selected
+
+
 def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False) -> dict:
     slots = table_slots()
     rerank_enabled = (
@@ -109,9 +130,13 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
             if rerank_enabled:
                 row = next((hit for hit in table_hits if hit.get("chunk_id")), None)
                 pool = rerank_pool(candidates, row)
+                input_pool = rerank_input_pool(pool)
+                input_ids = [hit["chunk_id"] for hit in input_pool]
                 candidate_ids = [hit["chunk_id"] for hit in pool]
                 rerank_debug = {
                     "candidate_ids": candidate_ids,
+                    "rerank_input_ids": input_ids,
+                    "rerank_input_count": len(input_ids),
                     "before_top4": candidate_ids[:GENERAL_SLOTS],
                     "baseline_4_plus_1": [hit["chunk_id"] for hit in hits],
                     "fallback_reason": None,
@@ -123,14 +148,14 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                     version = row.get("data_version")
                     if version:
                         rerank_cache_key = cache.key(
-                            question, candidate_ids + [row["chunk_id"]], GEN_MODEL,
-                            SYSTEM + "\n" + rerank_system_prompt(pool),
+                            question, input_ids + [row["chunk_id"]], GEN_MODEL,
+                            SYSTEM + "\n" + rerank_system_prompt(input_pool),
                             settings + [cache_settings(), version, RERANK_MODEL, "hybrid-4+1-rerank"],
                         )
                         out = cache.get(rerank_cache_key)
                         if out is not None:
                             cached_ids = out.get("retrieved_chunk_ids") or []
-                            by_id = {hit["chunk_id"]: hit for hit in pool + [row]}
+                            by_id = {hit["chunk_id"]: hit for hit in input_pool + [row]}
                             if (len(cached_ids) == 5 and cached_ids[-1] == row["chunk_id"]
                                     and all(cid in by_id for cid in cached_ids)
                                     and len(set(cached_ids)) == 5):
@@ -140,7 +165,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                                 out = None
                     if out is None:
                         started = time.perf_counter()
-                        selected, rerank_usage, reason = rerank(question, pool)
+                        selected, rerank_usage, reason = rerank(question, input_pool)
                         rerank_debug["latency_ms"] = round((time.perf_counter() - started) * 1000)
                         rerank_debug["fallback_reason"] = reason
                         if selected is None:
