@@ -51,7 +51,7 @@ def _candidate(hit, with_outside=False, variant=""):
         item["row_models"] = hit["row_models"]
     if hit.get("target_model"):
         item["target_model"] = hit["target_model"]
-    item["content"] = content
+    item["content"] = (hit.get("content") or "")[:120]   # 초경량: 본문 첫 줄(절 경로)+앞부분만
     if hit.get("outside_target"):
         if variant == "A":
             item["content"] = (hit.get("content") or "")[:150]
@@ -71,7 +71,7 @@ def rerank(question, candidates):
         response = client.with_options(timeout=TIMEOUT_S).chat.completions.create(
             model=MODEL,
             response_format={"type": "json_object"},
-            reasoning_effort="low",   # 6차: 순서만 고르는 작업이라 추론 토큰 최소화 (지원값 none/low/medium/high)
+            reasoning_effort="none",   # 6차: 순서만 고르는 작업이라 추론 토큰 최소화 (지원값 none/low/medium/high)
             messages=[
                 {"role": "system", "content": system_prompt(candidates)},
                 {"role": "user", "content": json.dumps({
