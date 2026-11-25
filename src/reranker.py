@@ -45,17 +45,13 @@ def _candidate(hit, with_outside=False, variant=""):
         head_chars = 300
         tail_chars = MAX_BODY_CHARS - head_chars - len(separator)
         content = content[:head_chars] + separator + content[-tail_chars:]
-    item = {
-        "chunk_id": hit["chunk_id"],
-        "title": hit.get("title"),
-        "section": hit.get("section"),
-        "document_id": hit.get("document_id"),
-        "pdf_page": hit.get("source_pdf_page"),
-        "target_model": hit.get("target_model"),
-        "applicable_models": hit.get("applicable_models") or [],
-        "row_models": hit.get("row_models") or [],
-        "content": content,
-    }
+    # 6차 토큰 절감: 본문 첫 줄 [문서 > 절 경로]와 chunk_id(문서·쪽)에 이미 있는 title·section·document_id·pdf_page는 뺀다
+    item = {"chunk_id": hit["chunk_id"], "applicable_models": hit.get("applicable_models") or []}
+    if hit.get("row_models"):
+        item["row_models"] = hit["row_models"]
+    if hit.get("target_model"):
+        item["target_model"] = hit["target_model"]
+    item["content"] = content
     if hit.get("outside_target"):
         if variant == "A":
             item["content"] = (hit.get("content") or "")[:150]
@@ -75,12 +71,13 @@ def rerank(question, candidates):
         response = client.with_options(timeout=TIMEOUT_S).chat.completions.create(
             model=MODEL,
             response_format={"type": "json_object"},
+            reasoning_effort="low",   # 6차: 순서만 고르는 작업이라 추론 토큰 최소화 (지원값 none/low/medium/high)
             messages=[
                 {"role": "system", "content": system_prompt(candidates)},
                 {"role": "user", "content": json.dumps({
                     "question": question,
                     "candidates": [_candidate(hit, with_outside, variant) for hit in candidates],
-                }, ensure_ascii=False)},
+                }, ensure_ascii=False, separators=(",", ":"))},
             ],
         )
     except Exception as exc:
