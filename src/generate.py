@@ -40,14 +40,15 @@ SYSTEM = """너는 Brother 프린터 설명서 기술지원 담당이다. 아래
 
 # C1 (8차): 확인된 항목 먼저 답하기. 7차 Q151·Q159 는 부분 답변인데 '기재 없음' 부분을 첫 문장에 써서
 # 후처리(says_not_found: 첫 문장 기준)가 전체를 거절로 바꿨다. 확인된 부분을 앞에 쓰게 해서 피한다.
-# 끄려면 ANSWER_CONFIRMED_FIRST=0 (그러면 SYSTEM 이 5차와 글자 하나까지 같다)
+# 기본값 0(끔): 8차 제출판에는 넣지 않음 — LLM 평가로 검증하지 못했고 답 모양 전체를 바꿀 수 있어서 (11/26 팀 결정).
+# 꺼져 있으면 SYSTEM 이 5차와 글자 하나까지 같다. 실험할 때만 ANSWER_CONFIRMED_FIRST=1
 ANSWER_CONFIRMED_FIRST_ENV = "ANSWER_CONFIRMED_FIRST"
 CONFIRMED_FIRST_RULE = """   - 여러 부분(여러 모델·여러 항목)을 묻는 질문에서 근거로 확인된 부분이 하나라도 있으면, 첫 문장은 확인된 내용으로 시작한다. 확인되지 않는 부분은 맨 마지막 문장에서 '…은(는) 설명서에 기재되어 있지 않습니다'로 한 번만 밝힌다.
 """
 
 
 def confirmed_first():
-    return os.getenv(ANSWER_CONFIRMED_FIRST_ENV, "1") == "1"
+    return os.getenv(ANSWER_CONFIRMED_FIRST_ENV, "0") == "1"
 
 
 if confirmed_first():
