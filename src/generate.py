@@ -38,6 +38,21 @@ SYSTEM = """너는 Brother 프린터 설명서 기술지원 담당이다. 아래
 출력은 JSON 하나만:
 {"answer": "답변", "citations": [답변에 실제로 쓴 근거 번호], "abstained": false}"""
 
+# C1 (8차): 확인된 항목 먼저 답하기. 7차 Q151·Q159 는 부분 답변인데 '기재 없음' 부분을 첫 문장에 써서
+# 후처리(says_not_found: 첫 문장 기준)가 전체를 거절로 바꿨다. 확인된 부분을 앞에 쓰게 해서 피한다.
+# 끄려면 ANSWER_CONFIRMED_FIRST=0 (그러면 SYSTEM 이 5차와 글자 하나까지 같다)
+ANSWER_CONFIRMED_FIRST_ENV = "ANSWER_CONFIRMED_FIRST"
+CONFIRMED_FIRST_RULE = """   - 여러 부분(여러 모델·여러 항목)을 묻는 질문에서 근거로 확인된 부분이 하나라도 있으면, 첫 문장은 확인된 내용으로 시작한다. 확인되지 않는 부분은 맨 마지막 문장에서 '…은(는) 설명서에 기재되어 있지 않습니다'로 한 번만 밝힌다.
+"""
+
+
+def confirmed_first():
+    return os.getenv(ANSWER_CONFIRMED_FIRST_ENV, "1") == "1"
+
+
+if confirmed_first():
+    SYSTEM = SYSTEM.replace("\n\n출력은 JSON 하나만:", "\n" + CONFIRMED_FIRST_RULE.rstrip("\n") + "\n\n출력은 JSON 하나만:", 1)
+
 
 def _client(name):
     c = CFG["llms"][name]
@@ -95,15 +110,60 @@ def says_not_found(answer):
     return bool(_NOT_FOUND.search(first)) and not _NEGATIVE_ANSWER.search(first)
 
 
-def to_response(parsed, hits):
-    """LLM 출력 → 규격 v2. 인용 번호를 실제 hit 의 document_id / source_pdf_page 로 바꾼다."""
+# C2 (8차): 모델별 구간 답변. 7차 Q159 는 "DCP-T830DW 잉크젯: …기재되어 있지 않습니다. DCP-L2640DW 레이저: [토너 절약 모드]…"처럼
+# 모델마다 나눠 답했고 한 모델은 답했는데 전체가 거절됐다(두 번 모두). 모델 코드 + ':' 로 시작하는 구간이 2개 이상이고
+# 그중 하나라도 '없음'이 아니면 부분 답변으로 본다. 모델 구분이 없는 답(예: 'X는 기재 없음. 다른 조건 값은 …')은 지금처럼 거절.
+# 끄려면 ABSTAIN_SEGMENT_RULE=0
+ABSTAIN_SEGMENT_RULE_ENV = "ABSTAIN_SEGMENT_RULE"
+_MODEL_LABEL = re.compile(r"((?:DCP|MFC|HL)-[A-Z]?[A-Z0-9]{4,8})[^\n:.。]{0,15}:")
+
+
+def segment_rule():
+    return os.getenv(ABSTAIN_SEGMENT_RULE_ENV, "1") == "1"
+
+
+def answered_segment(answer):
+    """서로 다른 모델 라벨 구간이 2개 이상이고, 그중 첫 문장이 '없음'이 아닌 구간이 하나라도 있으면 True."""
+    labels = list(_MODEL_LABEL.finditer(answer))
+    if len({m.group(1) for m in labels}) < 2:
+        return False
+    for i, m in enumerate(labels):
+        seg = answer[m.end(): labels[i + 1].start() if i + 1 < len(labels) else len(answer)].strip()
+        if seg and not says_not_found(seg):
+            return True
+    return False
+
+
+def decide_abstained(parsed, answer):
+    """거절 여부와 거절이 어디서 정해졌는지 (로그용).
+    source: llm(LLM 이 true) / empty(답 비어 있음) / postprocess(첫 문장 '없음') / segment_override(C2 로 답변 유지) / None"""
+    # "false" 문자열을 bool()로 바꾸면 True가 되는 실수 방지 — 명시적 true만 거부로 본다
+    llm_flag = parsed.get("abstained") in (True, "true", "True")
+    rule_flag = bool(answer) and says_not_found(answer)
+    if not answer:
+        return True, {"llm_abstained": llm_flag, "abstain_source": "empty"}
+    if (llm_flag or rule_flag) and segment_rule() and answered_segment(answer):
+        return False, {"llm_abstained": llm_flag, "abstain_source": "segment_override"}
+    source = "llm" if llm_flag else ("postprocess" if rule_flag else None)
+    return llm_flag or rule_flag, {"llm_abstained": llm_flag, "abstain_source": source}
+
+
+def answer_settings():
+    """답변 캐시 키에 넣을 C 스위치 (켜고 끈 결과가 캐시에서 섞이지 않게)."""
+    return [f"{ANSWER_CONFIRMED_FIRST_ENV}={int(confirmed_first())}", f"{ABSTAIN_SEGMENT_RULE_ENV}={int(segment_rule())}"]
+
+
+def to_response(parsed, hits, info=None):
+    """LLM 출력 → 규격 v2. 인용 번호를 실제 hit 의 document_id / source_pdf_page 로 바꾼다.
+    info 에 dict 를 넘기면 거절 판단 기록(llm_abstained, abstain_source)을 채운다."""
     cited = []
     for n in map(_num, parsed.get("citations") or []):
         if n is not None and 1 <= n <= len(hits) and hits[n - 1] not in cited:
             cited.append(hits[n - 1])
     answer = str(parsed.get("answer") or "").strip()
-    # "false" 문자열을 bool()로 바꾸면 True가 되는 실수 방지 — 명시적 true만 거부로 본다
-    abstained = parsed.get("abstained") in (True, "true", "True") or not answer or says_not_found(answer)
+    abstained, why = decide_abstained(parsed, answer)
+    if info is not None:
+        info.update(why)
     if not abstained and not cited and hits:
         cited = [hits[0]]  # 답했는데 인용이 비면 근거 점수 0 → 검색 1위로 채움 (#27 리뷰)
 
@@ -146,4 +206,7 @@ def generate(question, hits, llm=None):
     )
     meta.update(model=model, latency_ms=int((time.perf_counter() - t0) * 1000),
                 input_tokens=getattr(r.usage, "prompt_tokens", 0), output_tokens=getattr(r.usage, "completion_tokens", 0))
-    return {**to_response(_parse(r.choices[0].message.content), hits), "meta": meta}
+    info = {}
+    out = to_response(_parse(r.choices[0].message.content), hits, info)
+    meta["abstain"] = info  # 노션 8차 순서 1: 거절이 LLM 에서 났는지 후처리에서 났는지 로그로 가른다
+    return {**out, "meta": meta}
