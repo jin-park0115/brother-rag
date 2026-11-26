@@ -15,7 +15,7 @@ EMBED_MODEL = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
 DEFAULT_TABLE_SLOTS = "1"  # 4차(11/24): Hybrid 4 + 사양표 행 1 ("4+1"). 0이면 순수 Hybrid 5
 
 
-DEFAULT_RERANK = "1"  # 4차(11/24): Hybrid 후보 20 → gpt-6-luna 리랭킹 4 + 사양표 행 1. 0이면 4+1만
+DEFAULT_RERANK = "0"  # 8차(11/26): 리랭크 끔 → 질문당 AI 1회 (토큰 약 1,975). 1이면 4~7차 방식(Hybrid 20 → gpt-6-luna 리랭킹 4 + 사양표 행 1)
 
 
 def table_slots():
@@ -77,7 +77,7 @@ def rerank_input_pool(pool):
     if variant in ("A", "B"):
         direct = [hit for hit in pool if not hit.get("outside_target")]
         outside = [hit for hit in pool if hit.get("outside_target")]
-        return direct[:12] + outside[:1] if variant == "A" else direct[:15] + outside[:4]   # 초경량: 일반 12 + 보조 1
+        return direct[:10] + outside[:1] if variant == "A" else direct[:15] + outside[:4]   # 8차 초경량: 일반 10 + 보조 1
 
     limit = int(os.getenv("RETRIEVAL_RERANK_INPUT_LIMIT", str(POOL_SIZE)))
     if not GENERAL_SLOTS <= limit <= POOL_SIZE:
