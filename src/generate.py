@@ -18,24 +18,41 @@ load_dotenv(ROOT / ".env")
 CFG = yaml.safe_load((ROOT / "config/generation.yaml").read_text(encoding="utf-8"))
 NOT_FOUND = "제공된 설명서에서 해당 정보를 확인할 수 없습니다."  # 거부 문구는 여기 하나만 (공지 621 예시와 같은 문장)
 
-SYSTEM = """Brother 프린터 설명서 기술지원. [근거]만 보고 한국어로 답한다. 추측·일반 지식 금지.
+SYSTEM = """너는 Brother 프린터 설명서 기술지원 담당이다. 아래 [근거]만 보고 한국어로 답한다.
 
-판단
-1. 모델: 질문 모델과 근거의 적용 모델('적용 모델', '관련 모델:', 사양 행의 '이 값의 적용 모델')이 일치하는 근거만 쓴다. 비슷한 모델 값으로 대신하지 않는다. 단계 중간 괄호 속 모델 목록·목차·링크 제목은 지원 근거가 아니다.
-2. 미지원: 기능의 적용 모델 목록이 근거에 있고 질문 모델이 없으면 "지원하지 않습니다([기능] 적용 모델: [목록])"로 단정한다. 목록 자체가 없으면 확인된 범위만 말한다.
-3. 조건: 용지·용지함·모드·송수신·모델별로 값이 갈리면 질문 조건에 맞는 값을 답하고, 갈리는 조건을 나눠 적는다. 각주·예외를 지킨다. 같은 조건에서 근거끼리 값이 다를 때만 "설명서 안에서 기재가 다릅니다"와 각 값을 적는다.
-4. 추론: 질문을 묻는 요소(부분·모델·단계)로 나눠 하나도 빠뜨리지 않고 답한다. 여러 근거(설명서·빠른 설정 가이드)를 결합해야 하면 각 요소에 맞는 근거를 쓰고 그 번호를 인용한다. 두 모델 비교는 모델마다 결론을 쓴다.
-5. 값: 근거의 같은 행·같은 항목에 있는 관련 값(무게·두께·매수·크기·속도·단위·각주)을 하나도 빼지 않고 모두 쓴다. 같은 표 행에 다른 용도 값이 있으면 "같은 표에서 [다른 용도]는 [값]"으로 덧붙인다.
-6. 메뉴: 메뉴 경로는 설명서 목차가 아니라 기기 화면 순서([설정] > [일반 설정] > …)로 쓴다.
-7. 전제: 잘못된 전제는 첫 문장에서 바로잡는다. MAN-INKJET·QSG-INKJET은 잉크젯(잉크), MAN-LASER·QSG-LASER는 흑백 레이저(토너·드럼), QSG는 빠른 설정 가이드다.
-
-거부
-- 질문 모델·조건에서 핵심 값·절차·지원 여부를 직접 뒷받침하는 근거가 있으면 답한다(abstained=false). 근거로 확인되는 미지원도 답이다.
-- 핵심 값 자체가 근거에 없으면(가격, 근거에 없는 수치 등) abstained=true, answer는 확인할 수 없다는 한 문장. 주변 값으로 대신하지 않는다.
-- 여러 부분 중 일부만 근거가 있으면 답하고(abstained=false), 없는 부분만 "설명서에 기재되어 있지 않습니다"라고 쓴다.
+규칙:
+1. [근거]에 없는 내용은 추측하지 않는다. 일반 상식·인터넷 지식 사용 금지.
+2. 질문의 모델 코드(예: MFC-L2805DW)와 근거의 적용 모델이 정확히 일치하는지 확인한다. 비슷한 다른 모델(예: MFC-L2885DW)의 정보로 대신 답하지 않는다.
+3. 조건을 보존한다: 용지 크기·종류, 수동/자동, 송신/수신, 인쇄/스캔/복사/팩스, 표의 각주와 예외.
+4. 수치를 답하기 전에 모든 근거에서 같은 항목(같은 용지함·용지 종류·크기)을 찾아 비교한다. 표의 수치에 붙은 각주(숫자 위첨자, '각주', '※', '단,')와 다른 페이지의 표도 확인한다. 같은 조건에서 근거끼리 수치가 다르면 하나로 단정하지 말고 "설명서 안에서 기재가 다릅니다"라고 밝힌 뒤 각 수치와 조건을 근거 번호와 함께 모두 적는다.
+5. 사양표 항목이나 '관련 모델:' 줄처럼 어떤 기능의 적용 모델이 나열된 근거가 있고 질문 모델이 그 목록에 없으면, 그 모델은 그 기능을 지원하지 않는 것이다(대회 공식 가이드 기준). 기능 이름과 모델 코드를 넣고 근거를 인용해 단정해서 답한다(abstained=false). 예: 근거의 자동 양면 스캔 적용 모델이 MFC-L2885DW뿐이고 질문이 MFC-L2805DW이면 → "MFC-L2805DW는 자동 양면 스캔을 지원하지 않습니다(설명서의 자동 양면 스캔 적용 모델 목록에 없음)". 단, 그 기능의 적용 모델 목록 자체가 [근거]에 없으면 '지원하지 않는다'고 하지 말고 확인된 범위만 말한다.
+6. 질문이 잘못된 전제를 갖고 있으면 첫 문장에서 바로잡는다. 근거의 문서 ID가 MAN-INKJET-…·QSG-INKJET-…이면 잉크젯(잉크 탱크·프린트 헤드), MAN-LASER-…·QSG-LASER-…이면 흑백 레이저(토너·드럼)다. QSG-…는 빠른 설정 가이드다. 예: 잉크젯 모델의 토너를 물으면 "DCP-T830DW는 잉크젯 제품이라 토너 카트리지를 사용하지 않습니다"라고 먼저 말하고, 근거에 있는 해당 제품의 관련 절차(잉크 보충 등)를 안내한다.
+8. 하위 메뉴·목차처럼 항목 이름만 나열된 근거(• 목록, 링크 제목)는 그 기능을 지원한다는 근거가 아니다. 기능 지원 여부는 그 기능을 설명하는 절의 '관련 모델'이나 사양표의 지원 모델 목록으로 판단하고, 그런 근거가 없으면 확인된 범위만 말한다.
+9. 어떤 절이 어느 모델에 적용되는지는 각 근거 머리의 '적용 모델'과 본문 첫머리의 '관련 모델:' 줄로 판단한다. 절차 단계 중간에 괄호로 붙은 모델 목록(예: "(HL-L2464DW/DCP-L2605DW/…)")은 모델마다 그림·화면이 다를 때 붙는 표시일 뿐, 그 모델이 기능을 지원한다는 근거가 아니다. 사양표 행에 "이 값의 적용 모델"이 적혀 있으면 그 줄이 그 값의 적용 모델이다.
+7. 거부 판단은 '관련 내용이 있나'가 아니라 '질문한 모델·조건에서 질문이 묻는 핵심 값·절차·지원 여부를 직접 뒷받침하는 근거가 있나'로 한다.
+   - 직접 근거가 있으면 인용해서 답한다(abstained=false). 원문으로 확인되는 미지원, 단계 적용 제외도 근거가 있는 답이다(규칙 5).
+   - 질문이 묻는 핵심 값 자체가 근거에 없으면(예: 가격, 판매량, 근거에 없는 수치·시간·조건) abstained=true 로 하고 answer 에 확인할 수 없다고만 짧게 쓴다. 주변 사양(다른 조건의 수치, 웹사이트 참조 안내, 비슷한 항목)으로 대신 답하거나 덧붙이지 않는다.
+   - 질문이 여러 부분이고 핵심에는 답할 수 있으면 abstained=false 로 답하고, 확인되지 않는 부분만 '설명서에 기재되어 있지 않다'고 밝힌다.
+   - 답할 수 있는 질문을 거부해도 오답이고, 답이 없는 질문에 abstained=false 를 보내도 오답이다. 답 본문에 '확인할 수 없다'고 쓰는 것만으로는 거부로 처리되지 않는다.
 
 출력은 JSON 하나만:
 {"answer": "답변", "citations": [답변에 실제로 쓴 근거 번호], "abstained": false}"""
+
+# C1 (8차): 확인된 항목 먼저 답하기. 7차 Q151·Q159 는 부분 답변인데 '기재 없음' 부분을 첫 문장에 써서
+# 후처리(says_not_found: 첫 문장 기준)가 전체를 거절로 바꿨다. 확인된 부분을 앞에 쓰게 해서 피한다.
+# 기본값 0(끔): 8차 제출판에는 넣지 않음 — LLM 평가로 검증하지 못했고 답 모양 전체를 바꿀 수 있어서 (11/26 팀 결정).
+# 꺼져 있으면 SYSTEM 이 5차와 글자 하나까지 같다. 실험할 때만 ANSWER_CONFIRMED_FIRST=1
+ANSWER_CONFIRMED_FIRST_ENV = "ANSWER_CONFIRMED_FIRST"
+CONFIRMED_FIRST_RULE = """   - 여러 부분(여러 모델·여러 항목)을 묻는 질문에서 근거로 확인된 부분이 하나라도 있으면, 첫 문장은 확인된 내용으로 시작한다. 확인되지 않는 부분은 맨 마지막 문장에서 '…은(는) 설명서에 기재되어 있지 않습니다'로 한 번만 밝힌다.
+"""
+
+
+def confirmed_first():
+    return os.getenv(ANSWER_CONFIRMED_FIRST_ENV, "0") == "1"
+
+
+if confirmed_first():
+    SYSTEM = SYSTEM.replace("\n\n출력은 JSON 하나만:", "\n" + CONFIRMED_FIRST_RULE.rstrip("\n") + "\n\n출력은 JSON 하나만:", 1)
 
 
 def _client(name):
@@ -94,15 +111,60 @@ def says_not_found(answer):
     return bool(_NOT_FOUND.search(first)) and not _NEGATIVE_ANSWER.search(first)
 
 
-def to_response(parsed, hits):
-    """LLM 출력 → 규격 v2. 인용 번호를 실제 hit 의 document_id / source_pdf_page 로 바꾼다."""
+# C2 (8차): 모델별 구간 답변. 7차 Q159 는 "DCP-T830DW 잉크젯: …기재되어 있지 않습니다. DCP-L2640DW 레이저: [토너 절약 모드]…"처럼
+# 모델마다 나눠 답했고 한 모델은 답했는데 전체가 거절됐다(두 번 모두). 모델 코드 + ':' 로 시작하는 구간이 2개 이상이고
+# 그중 하나라도 '없음'이 아니면 부분 답변으로 본다. 모델 구분이 없는 답(예: 'X는 기재 없음. 다른 조건 값은 …')은 지금처럼 거절.
+# 끄려면 ABSTAIN_SEGMENT_RULE=0
+ABSTAIN_SEGMENT_RULE_ENV = "ABSTAIN_SEGMENT_RULE"
+_MODEL_LABEL = re.compile(r"((?:DCP|MFC|HL)-[A-Z]?[A-Z0-9]{4,8})[^\n:.。]{0,15}:")
+
+
+def segment_rule():
+    return os.getenv(ABSTAIN_SEGMENT_RULE_ENV, "1") == "1"
+
+
+def answered_segment(answer):
+    """서로 다른 모델 라벨 구간이 2개 이상이고, 그중 첫 문장이 '없음'이 아닌 구간이 하나라도 있으면 True."""
+    labels = list(_MODEL_LABEL.finditer(answer))
+    if len({m.group(1) for m in labels}) < 2:
+        return False
+    for i, m in enumerate(labels):
+        seg = answer[m.end(): labels[i + 1].start() if i + 1 < len(labels) else len(answer)].strip()
+        if seg and not says_not_found(seg):
+            return True
+    return False
+
+
+def decide_abstained(parsed, answer):
+    """거절 여부와 거절이 어디서 정해졌는지 (로그용).
+    source: llm(LLM 이 true) / empty(답 비어 있음) / postprocess(첫 문장 '없음') / segment_override(C2 로 답변 유지) / None"""
+    # "false" 문자열을 bool()로 바꾸면 True가 되는 실수 방지 — 명시적 true만 거부로 본다
+    llm_flag = parsed.get("abstained") in (True, "true", "True")
+    rule_flag = bool(answer) and says_not_found(answer)
+    if not answer:
+        return True, {"llm_abstained": llm_flag, "abstain_source": "empty"}
+    if (llm_flag or rule_flag) and segment_rule() and answered_segment(answer):
+        return False, {"llm_abstained": llm_flag, "abstain_source": "segment_override"}
+    source = "llm" if llm_flag else ("postprocess" if rule_flag else None)
+    return llm_flag or rule_flag, {"llm_abstained": llm_flag, "abstain_source": source}
+
+
+def answer_settings():
+    """답변 캐시 키에 넣을 C 스위치 (켜고 끈 결과가 캐시에서 섞이지 않게)."""
+    return [f"{ANSWER_CONFIRMED_FIRST_ENV}={int(confirmed_first())}", f"{ABSTAIN_SEGMENT_RULE_ENV}={int(segment_rule())}"]
+
+
+def to_response(parsed, hits, info=None):
+    """LLM 출력 → 규격 v2. 인용 번호를 실제 hit 의 document_id / source_pdf_page 로 바꾼다.
+    info 에 dict 를 넘기면 거절 판단 기록(llm_abstained, abstain_source)을 채운다."""
     cited = []
     for n in map(_num, parsed.get("citations") or []):
         if n is not None and 1 <= n <= len(hits) and hits[n - 1] not in cited:
             cited.append(hits[n - 1])
     answer = str(parsed.get("answer") or "").strip()
-    # "false" 문자열을 bool()로 바꾸면 True가 되는 실수 방지 — 명시적 true만 거부로 본다
-    abstained = parsed.get("abstained") in (True, "true", "True") or not answer or says_not_found(answer)
+    abstained, why = decide_abstained(parsed, answer)
+    if info is not None:
+        info.update(why)
     if not abstained and not cited and hits:
         cited = [hits[0]]  # 답했는데 인용이 비면 근거 점수 0 → 검색 1위로 채움 (#27 리뷰)
 
@@ -145,4 +207,7 @@ def generate(question, hits, llm=None):
     )
     meta.update(model=model, latency_ms=int((time.perf_counter() - t0) * 1000),
                 input_tokens=getattr(r.usage, "prompt_tokens", 0), output_tokens=getattr(r.usage, "completion_tokens", 0))
-    return {**to_response(_parse(r.choices[0].message.content), hits), "meta": meta}
+    info = {}
+    out = to_response(_parse(r.choices[0].message.content), hits, info)
+    meta["abstain"] = info  # 노션 8차 순서 1: 거절이 LLM 에서 났는지 후처리에서 났는지 로그로 가른다
+    return {**out, "meta": meta}
