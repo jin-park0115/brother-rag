@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 
 from src.generate import _client
 
@@ -10,7 +11,25 @@ GENERAL_SLOTS = 4
 MODEL = "gpt-6-luna"
 TIMEOUT_S = 10.0
 MAX_BODY_CHARS = 600
+# 8차 리랭크 본문 길이 비교용 스위치 (600·400·150). RETRIEVAL_ 로 시작 → 답변 캐시 키에 자동 포함.
+# 기본 600 = 5차와 같은 입력 (앞 450자 + "\n…\n" + 뒤 147자)
+BODY_CHARS_ENV = "RETRIEVAL_RERANK_BODY_CHARS"
 LOGGER = logging.getLogger(__name__)
+
+
+def body_chars():
+    return int(os.getenv(BODY_CHARS_ENV, str(MAX_BODY_CHARS)))
+
+
+def _trim(content, max_chars):
+    """max_chars 보다 길면 앞 3/4 + 구분자 + 뒤 나머지로 자른다. 600 이면 5차와 같다 (앞 450, 뒤 147).
+    5차는 앞 450자를 고정으로 둬서 400·150 이면 뒤 길이가 음수가 된다 → 비율로 바꿈."""
+    if len(content) <= max_chars:
+        return content
+    separator = "\n…\n"
+    head_chars = max_chars * 3 // 4
+    tail_chars = max(0, max_chars - head_chars - len(separator))
+    return content[:head_chars] + separator + (content[-tail_chars:] if tail_chars else "")
 PROMPT = """Brother 프린터 설명서 검색 결과를 정렬한다.
 질문의 모델, 실제로 묻는 기능, 요청한 조건에 직접 답하는 근거를 우선한다.
 단계 번호가 명시된 질문은 해당 단계의 본문과 적용 모델을 확인한다.
@@ -31,12 +50,7 @@ def system_prompt(candidates):
 
 
 def _candidate(hit, with_outside=False):
-    content = hit.get("content") or ""
-    if len(content) > MAX_BODY_CHARS:
-        separator = "\n…\n"
-        head_chars = 450
-        tail_chars = MAX_BODY_CHARS - head_chars - len(separator)
-        content = content[:head_chars] + separator + content[-tail_chars:]
+    content = _trim(hit.get("content") or "", body_chars())
     item = {
         "chunk_id": hit["chunk_id"],
         "title": hit.get("title"),
