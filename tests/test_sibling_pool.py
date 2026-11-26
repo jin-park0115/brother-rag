@@ -106,45 +106,33 @@ class TestRerankPool(unittest.TestCase):
 class TestRerankPrompt(unittest.TestCase):
     """K=0(보조 후보 없음)이면 리랭커 입력이 기존과 똑같은지, 보조 후보가 있을 때만 새 문장·필드가 붙는지 (#51 리뷰)."""
 
-    def _call(self, pool, numbers=None):
+    def _call(self, pool):
         import json as _json
         from unittest.mock import MagicMock
         from src import reranker
         resp = MagicMock()
-        resp.choices[0].message.content = _json.dumps({"numbers": [1, 2, 3, 4] if numbers is None else numbers})
+        resp.choices[0].message.content = _json.dumps({"chunk_ids": [h["chunk_id"] for h in pool[:4]]})
         resp.usage.prompt_tokens, resp.usage.completion_tokens = 10, 2
         client = MagicMock()
         client.with_options.return_value.chat.completions.create.return_value = resp
         with patch("src.reranker._client", return_value=(client, None)):
-            result = reranker.rerank("질문", pool)
+            reranker.rerank("질문", pool)
         msgs = client.with_options.return_value.chat.completions.create.call_args.kwargs["messages"]
-        return msgs[0]["content"], _json.loads(msgs[1]["content"])["candidates"], result
+        return msgs[0]["content"], _json.loads(msgs[1]["content"])["candidates"]
 
     def test_no_outside_keeps_original_input(self):
         from src.reranker import PROMPT
         pool = [dict(c, target_model="DCP-T530DW") for c in OWN[:6]]
-        system, cands, _ = self._call(pool)
+        system, cands = self._call(pool)
         self.assertEqual(system, PROMPT)                                  # 기존 프롬프트 그대로
         self.assertTrue(all("outside_target_model" not in c for c in cands))   # 기존 필드 그대로
 
     def test_outside_adds_line_and_field(self):
         from src.reranker import OUTSIDE_PROMPT, PROMPT
         pool = [dict(c, target_model="DCP-T530DW") for c in OWN[:5]] + [dict(VOLUME, target_model="DCP-T530DW", outside_target=True)]
-        system, cands, _ = self._call(pool)
+        system, cands = self._call(pool)
         self.assertEqual(system, PROMPT + "\n" + OUTSIDE_PROMPT)
         self.assertEqual([c["outside_target_model"] for c in cands], [False] * 5 + [True])
-
-    def test_numbers_map_to_original_hits_and_deduplicate(self):
-        pool = OWN[:6]
-        _, cands, (selected, _, reason) = self._call(pool, [6, 2, 6, True, 0, 7, "3"])
-        self.assertEqual([c["number"] for c in cands], [1, 2, 3, 4, 5, 6])
-        self.assertTrue(all("chunk_id" not in c for c in cands))
-        self.assertEqual(selected, [pool[5], pool[1], pool[0], pool[2]])
-        self.assertIsNone(reason)
-
-    def test_all_invalid_numbers_keep_fallback_reason_and_usage(self):
-        _, _, result = self._call(OWN[:6], [True, 0, -1, 7, "1"])
-        self.assertEqual(result, (None, {"input_tokens": 10, "output_tokens": 2}, "invalid_chunk_ids"))
 
 
 if __name__ == "__main__":
