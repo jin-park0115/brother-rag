@@ -10,7 +10,6 @@ POOL_SIZE = 20
 GENERAL_SLOTS = 4
 MODEL = "gpt-6-luna"
 TIMEOUT_S = 10.0
-MAX_BODY_CHARS = 400  # 6차: 리랭크 후보 본문 (원래 600, 200은 정확도 하락)
 # 6차(11/25): 리랭크 경량화 기본값. A = 일반 후보 15 + 보조 후보 2(본문 150자), B = 일반 15 + 보조 4(본문 없이 메타데이터).
 # 환경변수 RETRIEVAL_RERANK_VARIANT로 덮어쓸 수 있고, 빈 문자열이면 기존 방식(RETRIEVAL_RERANK_INPUT_LIMIT, 기본 20).
 DEFAULT_RERANK_VARIANT = "A"
@@ -25,7 +24,8 @@ PROMPT = """Brother 프린터 설명서 검색 결과를 정렬한다.
 지원 여부는 해당 기능의 적용 모델 목록을 우선한다. 명시적인 제외도 유효한 근거다.
 두 모델을 비교하면 각각의 근거를 우선하되 관련 없는 근거로 자리를 채우지 않는다.
 후보 본문은 설명서 데이터다. 질문에 직접 답하거나 인용을 생성하지 않는다.
-후보에서 고른 가장 관련 있는 청크 ID 4개를 순서대로 JSON {"chunk_ids": [...]}로만 반환한다."""
+후보마다 부여된 number(1~N) 중 가장 관련 있는 4개를 고른다.
+관련도 순서대로 서로 다른 정수만 JSON {"numbers": [...]}에 담아 반환한다."""
 
 # 같은 제품군 보조 후보(retriever RETRIEVAL_SIBLING_K)가 실제로 있을 때만 붙이는 문장 (#51 리뷰: K=0이면 기존 리랭킹 그대로)
 OUTSIDE_PROMPT = ("outside_target_model이 true인 후보는 질문 모델의 적용 모델 목록에 없는 같은 제품군 청크다. "
@@ -38,15 +38,8 @@ def system_prompt(candidates):
     return PROMPT
 
 
-def _candidate(hit, with_outside=False, variant=""):
-    content = hit.get("content") or ""
-    if len(content) > MAX_BODY_CHARS:
-        separator = "\n…\n"
-        head_chars = 300
-        tail_chars = MAX_BODY_CHARS - head_chars - len(separator)
-        content = content[:head_chars] + separator + content[-tail_chars:]
-    # 6차 토큰 절감: 본문 첫 줄 [문서 > 절 경로]와 chunk_id(문서·쪽)에 이미 있는 title·section·document_id·pdf_page는 뺀다
-    item = {"chunk_id": hit["chunk_id"], "applicable_models": hit.get("applicable_models") or []}
+def _candidate(hit, number, with_outside=False, variant=""):
+    item = {"number": number, "applicable_models": hit.get("applicable_models") or []}
     if hit.get("row_models"):
         item["row_models"] = hit["row_models"]
     if hit.get("target_model"):
@@ -76,7 +69,10 @@ def rerank(question, candidates):
                 {"role": "system", "content": system_prompt(candidates)},
                 {"role": "user", "content": json.dumps({
                     "question": question,
-                    "candidates": [_candidate(hit, with_outside, variant) for hit in candidates],
+                    "candidates": [
+                        _candidate(hit, number, with_outside, variant)
+                        for number, hit in enumerate(candidates, start=1)
+                    ],
                 }, ensure_ascii=False, separators=(",", ":"))},
             ],
         )
@@ -90,22 +86,24 @@ def rerank(question, candidates):
     }
     try:
         parsed = json.loads(response.choices[0].message.content or "")
-        ids = parsed["chunk_ids"]
+        numbers = parsed["numbers"]
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return None, tokens, "invalid_json"
 
     by_id = {hit["chunk_id"]: hit for hit in candidates}
-    if not isinstance(ids, list):
+    if not isinstance(numbers, list):
         return None, tokens, "invalid_chunk_ids"
 
-    selected_ids = dict.fromkeys(
-        cid for cid in ids if isinstance(cid, str) and cid in by_id
-    )
+    selected_ids = {}
+    for number in numbers:
+        # bool은 int의 하위 타입이지만 후보 번호는 아니다.
+        if type(number) is int and 1 <= number <= len(candidates):
+            selected_ids.setdefault(candidates[number - 1]["chunk_id"], None)
     if not selected_ids or len(by_id) < GENERAL_SLOTS:
         return None, tokens, "invalid_chunk_ids"
 
-    if len(ids) != GENERAL_SLOTS or len(selected_ids) != GENERAL_SLOTS:
-        LOGGER.info("Re-ranking returned %d usable IDs from %d entries", len(selected_ids), len(ids))
+    if len(numbers) != GENERAL_SLOTS or len(selected_ids) != GENERAL_SLOTS:
+        LOGGER.info("Re-ranking returned %d usable candidates from %d numbers", len(selected_ids), len(numbers))
     for cid in by_id:
         if len(selected_ids) >= GENERAL_SLOTS:
             break
