@@ -98,7 +98,7 @@ class MenuSelectionTests(unittest.TestCase):
         # and an in-memory generator; importing clients is deliberately avoided.
         ns = dict(os=types.SimpleNamespace(getenv=lambda *a: None), chain=chain,
                   CFG={'max_context_chunks':5,'default_llm':'test','llms':{'test':{}},'temperature':0},
-                  table_slots=lambda:'1', rerank_setting=lambda:'1', rewrite_setting=lambda:'0',
+                  answer_settings=lambda:[False,True], table_slots=lambda:'1', rerank_setting=lambda:'1', rewrite_setting=lambda:'0',
                   POOL_SIZE=20, GENERAL_SLOTS=4, GEN_MODEL='offline', RERANK_MODEL='offline',
                   SYSTEM='', cache_settings=lambda:[], rerank_system_prompt=lambda pool:'',
                   cache=types.SimpleNamespace(key=lambda *a:'offline',get=lambda k:None,put=lambda *a:None),
