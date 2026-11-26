@@ -1,6 +1,7 @@
 """B 담당: 모델 라우팅 + Vector 검색 통합."""
 
 import os
+import re
 
 from src.model_router import extract_models, load_models
 from src.vector_search import vector_search
@@ -13,6 +14,17 @@ from src.hybrid_search import hybrid_search
 SIBLING_ENV = "RETRIEVAL_SIBLING_K"   # RETRIEVAL_ 로 시작 → 답변 캐시 키에 자동 포함
 DEFAULT_SIBLING_K = "3"                # 환경 변수 없이 띄워도 켜짐 → main SHA = 제출 설정 (빠뜨림 실수 방지)
 FALLBACK_DEPTH = 5                     # 4+1 복귀 경로가 쓰는 모델별 순위 (pipeline: rank <= 5)
+DECOMPOSE_ENV = "RETRIEVAL_DECOMPOSE"
+MAX_PART_QUERIES = 2
+
+_PART_BOUNDARY = re.compile(
+    r"(?:[?？!！。\n]+|\.(?=\s|$)|(?<=[가-힣])(?:이고|이며|되고|되며)(?=[\s,，]|$)[,，]?|"
+    r"[\s,，]+(?:그리고|또한)(?=\s))\s*(?:(?:그리고|또한)\s+)?"
+)
+_MODEL_SUFFIX = r"(?:에서|으로|에게|의|로|은|는|이|가|과|와|이나|나|하고|,)(?=\s|$)"
+_FOLLOW_UP = re.compile(r"(?:에도|도|은|는)?\s*(?:있나요|있습니까|되나요|됩니까|가능한가요|지원하나요|지원합니까)$")
+_CONDITION = re.compile(r"할\s*때|인\s*경우|이면|라면|크기|최대|최소|기준|이상|이하|미만|초과")
+_QUESTION_END = re.compile(r"(?:할\s*수\s*있나(?:요)?|할\s*수\s*있습니까|가능한가요|인가요|입니까|인가|는요)$")
 
 
 def sibling_k():
@@ -57,9 +69,9 @@ def family_models(query):
     return [m for m in load_models() if _family(m) == ("inkjet" if ink else "laser")]
 
 
-def fuse(lists, top_k):
-    """원래 질문 후보(lists[0]) + 재작성 검색어 후보를 RRF(k=60)로 합친다.
-    원래 후보는 rank를 그대로 둬서 4+1 복귀 경로(rank <= 5)가 바뀌지 않고, 재작성으로만 찾은 후보는 rank를 top_k 뒤로 둔다."""
+def fuse(lists, top_k, extra_flag="from_rewrite"):
+    """기준 후보와 추가 검색 후보를 RRF(k=60)로 합친다.
+    기준 후보는 rank를 그대로 두고, 추가 검색에서만 찾은 후보는 rank를 top_k 뒤로 둔다."""
     score, item = {}, {}
     for lst in lists:
         for i, c in enumerate(lst):
@@ -72,7 +84,7 @@ def fuse(lists, top_k):
         c = item[cid]
         if cid not in original:
             extra += 1
-            c = {**c, "rank": top_k + extra, "from_rewrite": True}
+            c = {**c, "rank": top_k + extra, extra_flag: True}
         out.append(c)
     return out
 
@@ -91,6 +103,69 @@ def _search_with_rewrites(search, query, extra_queries, target_models, top_k):
     return fuse(lists, top_k)
 
 
+def _part_queries(question, models, model=None):
+    """모델별로 필요한 절을 남기고, 생략된 후속 질문에 앞 절의 기능을 이어 준다."""
+    question = question.strip()
+    parts = [part.strip(" ,，") for part in _PART_BOUNDARY.split(question) if part.strip(" ,，")]
+    if not parts:
+        return []
+    variants, previous = [], ""
+    for part in parts:
+        mentioned = {name for name in models if re.search(re.escape(name), part, re.IGNORECASE)}
+        neutral = part
+        for name in mentioned:
+            neutral = re.sub(re.escape(name) + "(?:" + _MODEL_SUFFIX + ")?", "", neutral,
+                             flags=re.IGNORECASE)
+        neutral = re.sub(r"\s+", " ", neutral.strip(" ,，"))
+        neutral = re.sub(r"^(?:(?:및|또는|중)\s+)+", "", neutral)
+        if not neutral:
+            continue
+        contextual = bool(previous and _FOLLOW_UP.fullmatch(neutral))
+        topic = previous if contextual else neutral
+        if model is None or not mentioned or model in mentioned:
+            compact = _QUESTION_END.sub("", topic).strip()
+            compact = re.sub(r"[가-힣]+\s+수\s+있는\s+", "", compact)
+            changed_condition = _CONDITION.search(topic) and compact != topic
+            if compact and (len(parts) > 1 or len(models) > 1 or changed_condition):
+                variants.append(f"{model} {compact}" if model else compact)
+        if not contextual:
+            previous = neutral
+    return [variant for variant in dict.fromkeys(variants) if variant != question][:MAX_PART_QUERIES]
+
+
+def _search_parts(search, question, extra_queries, target_models, top_k, parts):
+    base = _search_with_rewrites(search, question, extra_queries, target_models, top_k)
+    if not parts:
+        return base
+    part_hits = []
+    for part in parts:
+        if part in (extra_queries or ()):
+            continue
+        try:
+            hits = search(question=part, target_models=target_models, top_k=FALLBACK_DEPTH)
+        except Exception:
+            continue
+        if hits:
+            part_hits.append(hits)
+    if not part_hits:
+        return base
+
+    # 원 질문의 복귀 순위를 유지하고, 부분별 1위가 누락되면 앞쪽에 놓는다.
+    protected = [hit for hit in base if hit["rank"] <= FALLBACK_DEPTH]
+    seen = {hit["chunk_id"] for hit in protected}
+    fused = fuse([base, *part_hits], top_k, extra_flag="from_decomposition")
+    by_id = {hit["chunk_id"]: hit for hit in fused}
+    promoted = []
+    for hits in part_hits:
+        cid = hits[0]["chunk_id"]
+        if cid not in seen:
+            promoted.append(by_id[cid])
+            seen.add(cid)
+    return protected[:2] + promoted + protected[2:] + [
+        hit for cid, hit in by_id.items() if cid not in seen
+    ]
+
+
 def retrieve(query, target_models=None, mode="vector", top_k=5, extra_queries=None):
     """검색 결과를 C에게 전달할 형태로 반환한다.
     extra_queries: 질의 재작성 검색어 (리랭킹 후보를 모을 때만 pipeline이 넘김). 모델 필터는 원래 질문 기준."""
@@ -104,7 +179,6 @@ def retrieve(query, target_models=None, mode="vector", top_k=5, extra_queries=No
         "candidates": [],
     }
 
-    # 아직 Vector 검색만 구현됨
     if mode not in ("vector", "hybrid"):
         result["status"] = "retrieval_error"
         result["reason"] = "unsupported_retrieval_mode"
@@ -123,6 +197,7 @@ def retrieve(query, target_models=None, mode="vector", top_k=5, extra_queries=No
     # 1. 질문에서 모델명 추출
     routing = extract_models(query)
     routing_status = routing["routing_status"]
+    decompose = mode == "hybrid" and top_k > FALLBACK_DEPTH and os.getenv(DECOMPOSE_ENV, "1") == "1"
 
     # 대상 모델 + 대상 외 모델이 같이 있으면 대상 모델 부분은 검색 (#29 리뷰: 전체 거부보다 점수상 유리)
     # 대상 외 코드는 unsupported_codes로 넘겨서 답변에서 안내
@@ -135,8 +210,9 @@ def retrieve(query, target_models=None, mode="vector", top_k=5, extra_queries=No
     if routing_status in ("missing_model", "ambiguous_model"):
         family = family_models(query) if routing_status == "missing_model" else None
         try:
-            result["candidates"] = _search_with_rewrites(
-                hybrid_search if mode == "hybrid" else vector_search, query, extra_queries, family, top_k)
+            parts = _part_queries(query, []) if decompose else []
+            result["candidates"] = _search_parts(
+                hybrid_search if mode == "hybrid" else vector_search, query, extra_queries, family, top_k, parts)
         except Exception as exc:
             result["status"] = "retrieval_error"
             result["reason"] = type(exc).__name__
@@ -174,8 +250,9 @@ def retrieve(query, target_models=None, mode="vector", top_k=5, extra_queries=No
     # 2. 모델별 독립 검색
     try:
         for model in detected_models:
-            candidates = _search_with_rewrites(
-                hybrid_search if mode == "hybrid" else vector_search, query, extra_queries, [model], top_k)
+            parts = _part_queries(query, detected_models, model) if decompose else []
+            candidates = _search_parts(
+                hybrid_search if mode == "hybrid" else vector_search, query, extra_queries, [model], top_k, parts)
 
             for candidate in candidates:
                 candidate["target_model"] = model
