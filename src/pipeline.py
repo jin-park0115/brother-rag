@@ -5,7 +5,7 @@ import time
 from itertools import chain, zip_longest
 
 from src import cache
-from src.generate import CFG, NOT_FOUND, SYSTEM, generate
+from src.generate import CFG, NOT_FOUND, SYSTEM, answer_settings, generate
 from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, rerank, system_prompt as rerank_system_prompt
 from src.query_rewrite import rewrite, rewrite_setting
 from src.retriever import retrieve
@@ -89,6 +89,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     # Hybrid uses the same RRF pool at both depths. Keep the original per-model top 5 for fallback.
     hits = interleave([hit for hit in candidates if hit["rank"] <= 5] if rerank_enabled else candidates)
     settings = [CFG["max_context_chunks"], CFG["llms"][CFG["default_llm"]].get("temperature", CFG["temperature"])]
+    settings += answer_settings()  # 8차 C 스위치: 켜고 끈 답이 캐시에서 섞이지 않게
     table_slot_error = None
     rerank_debug = None
     rerank_usage = {}
@@ -187,6 +188,8 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     else:
         out = generate(question, hits, llm=CFG["default_llm"])
         meta = out.pop("meta", None) or {}
+        if meta.get("abstain"):  # LLM 원래 abstained + 거절이 정해진 단계 (캐시 적중 응답에는 없음)
+            debug["abstain"] = meta.pop("abstain")
         for field, tokens in chain(rerank_usage.items(), rewrite_usage.items()):
             meta[field] = (meta.get(field) or 0) + tokens
         out["usage"] = usage(meta)
