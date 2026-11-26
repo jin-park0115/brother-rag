@@ -3,6 +3,10 @@
 python evaluation/compare_runs.py --a http://localhost:8001 --b http://localhost:8002 --tag 5th \
     --questions evaluation/structure_day3_combined.jsonl evaluation/unanswerable_questions.jsonl
 
+기준판 한 번 저장 → 후보마다 재사용 (B·C가 같은 기준 결과와 비교):
+python evaluation/compare_runs.py --a http://localhost:8016 --tag d5_base --questions ...          # 기준판만
+python evaluation/compare_runs.py --a-from reports/compare_d5_base.jsonl --b http://localhost:8017 --tag d5_b --questions ...
+
 - 두 서버 모두 ANSWER_CACHE=0 으로 띄운다 (응답 usage.cache_hit 가 true면 경고).
 - 문항별·실행별: 답변 판정(3회 다수결 자동 채점), 근거(인용 페이지 ∩ 정답 페이지), 거부, 상태, 지연, 토큰, cache_hit.
 - 문항별 집계 (11/25 12:27 이후 규칙): 두 실행 중 낮은 결과로 Answer·Evidence, 둘 다 정답이면 재현성(근거 페이지 일치).
@@ -84,6 +88,19 @@ def run_side(name, url, log, qs, runs, workers, tag):
     return per
 
 
+def load_side(path, qs, runs):
+    """저장된 결과 파일의 A 실행을 문항별로 다시 묶는다. 문항·횟수가 이번 실행과 다르면 멈춘다 (B·C가 같은 기준과 비교하도록)."""
+    per = {q["question_id"]: {"q": q, "runs": {}} for q in qs}
+    for line in open(ROOT / path, encoding="utf-8"):
+        r = json.loads(line)
+        if r["side"] == "A" and r["id"] in per:
+            per[r["id"]]["runs"][r["run"]] = r
+    bad = [qid for qid, p in per.items() if len(p["runs"]) != runs]
+    if bad:
+        sys.exit(f"{path}에 {runs}회 결과가 없는 문항 {len(bad)}개: {', '.join(bad[:10])} — 같은 --questions·--runs로 저장한 파일인지 확인")
+    return per
+
+
 def summarize(per):
     n_ans = [p for p in per.values() if p["q"]["answerable"]]
     n_un = [p for p in per.values() if not p["q"]["answerable"]]
@@ -140,8 +157,9 @@ def diff(pa, pb):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--a", required=True, help="기준판 서버 URL")
-    ap.add_argument("--b", required=True, help="후보 서버 URL")
+    ap.add_argument("--a", help="기준판 서버 URL")
+    ap.add_argument("--a-from", help="저장해 둔 기준판 결과(reports/compare_<tag>.jsonl)의 A 실행을 재사용 — --a 대신")
+    ap.add_argument("--b", help="후보 서버 URL (생략하면 기준판만 실행해 저장)")
     ap.add_argument("--questions", nargs="+", required=True)
     ap.add_argument("--tag", required=True)
     ap.add_argument("--runs", type=int, default=2)
@@ -157,33 +175,38 @@ def main():
         q.setdefault("question_id", q.get("case_id"))
         q.setdefault("answerable", not q.get("expected_abstained", False))
     qs = qs[: args.limit] if args.limit else qs
-    print(f"{len(qs)}문항 × {args.runs}회 × 2판 = {len(qs) * args.runs * 2}회 호출", flush=True)
+    if bool(args.a) == bool(args.a_from):
+        ap.error("--a 또는 --a-from 중 하나만 주세요")
+    calls = len(qs) * args.runs * ((not args.a_from) + bool(args.b))
+    print(f"{len(qs)}문항 × {args.runs}회 = {calls}회 호출" + (f" (기준판은 {args.a_from} 재사용)" if args.a_from else ""), flush=True)
     t = time.time()
+    pa = load_side(args.a_from, qs, args.runs) if args.a_from else None   # 후보 호출 전에 기준 파일부터 검사
     with ThreadPoolExecutor(2) as ex:   # 두 서버를 동시에 (11/26: 순서대로 돌리면 2배 걸림)
-        fa = ex.submit(run_side, "A", args.a, args.log_a, qs, args.runs, args.workers, args.tag)
-        fb = ex.submit(run_side, "B", args.b, args.log_b, qs, args.runs, args.workers, args.tag)
-        pa, pb = fa.result(), fb.result()
+        fa = None if pa else ex.submit(run_side, "A", args.a, args.log_a, qs, args.runs, args.workers, args.tag)
+        fb = ex.submit(run_side, "B", args.b, args.log_b, qs, args.runs, args.workers, args.tag) if args.b else None
+        pa, pb = pa or fa.result(), fb and fb.result()
+    sides = (("A", pa), ("B", pb)) if pb else (("A", pa),)
     out = ROOT / f"reports/compare_{args.tag}.jsonl"
     with open(out, "w", encoding="utf-8") as f:
-        for side, per in (("A", pa), ("B", pb)):
+        for side, per in sides:
             for qid, p in per.items():
                 for k, r in p["runs"].items():
                     f.write(json.dumps({"side": side, "id": qid, "run": k, **r}, ensure_ascii=False) + "\n")
     groups = {"전체": None, **{f: f for f in args.questions}} if len(args.questions) > 1 else {"전체": None}
     for title, src in groups.items():   # 문항 파일별로 따로 집계 (STRUCTURE 불가 4 ↔ 기존 불가 23 분리)
         sub = (lambda per: {k: v for k, v in per.items() if src is None or v["q"]["_src"] == src})
-        sa, sb = summarize(sub(pa)), summarize(sub(pb))
-        print(f"\n[{title}]\n{'지표':<18}{'A 기준판':>14}{'B 후보':>14}")
-        for k in sa:
-            print(f"{k:<18}{str(sa[k]):>14}{str(sb[k]):>14}")
-    for k, v in diff(pa, pb).items():
-        print(f"{k}: {', '.join(v) or '-'}")
+        ss = [summarize(sub(per)) for _, per in sides]
+        print(f"\n[{title}]\n{'지표':<18}{'A 기준판':>14}" + (f"{'B 후보':>14}" if pb else ""))
+        for k in ss[0]:
+            print(f"{k:<18}" + "".join(f"{str(s[k]):>14}" for s in ss))
+    if pb:
+        for k, v in diff(pa, pb).items():
+            print(f"{k}: {', '.join(v) or '-'}")
     for qid in args.watch:   # 따로 볼 문항 (예: ST10 ST13): 실행별 판정·인용 페이지
-        for side, per in (("A", pa), ("B", pb)):
+        for side, per in sides:
             for k, r in (per.get(qid) or {"runs": {}})["runs"].items():
                 print(f"{qid} {side} r{k}: {r['verdict']} · 인용 {r['cited']} · {r['reason'][:60]}")
-    sa, sb = summarize(pa), summarize(pb)
-    if sa["cache_hit=true"] or sb["cache_hit=true"]:
+    if any(summarize(per)["cache_hit=true"] for _, per in sides):
         print("⚠️ cache_hit=true 응답이 있음 → 서버를 ANSWER_CACHE=0 으로 다시 띄워야 함")
     print(f"\n{time.time() - t:.0f}초 · 결과 {out.relative_to(ROOT)}")
 
