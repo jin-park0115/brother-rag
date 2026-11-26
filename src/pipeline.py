@@ -88,11 +88,13 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     candidates = r["candidates"]
     # Hybrid uses the same RRF pool at both depths. Keep the original per-model top 5 for fallback.
     hits = interleave([hit for hit in candidates if hit["rank"] <= 5] if rerank_enabled else candidates)
-    settings = [CFG["max_context_chunks"], CFG["llms"][CFG["default_llm"]].get("temperature", CFG["temperature"])]
+    settings = [CFG["max_context_chunks"], CFG["llms"][CFG["default_llm"]].get("temperature", CFG["temperature"]), "menu-selection-v1"]
     table_slot_error = None
     rerank_debug = None
     rerank_usage = {}
     rerank_cache_key = None
+    evidence_links = os.getenv("RETRIEVAL_EVIDENCE_LINKS") if rerank_enabled else None
+    reserved_row_id = None
     out = None
     if mode == "hybrid" and slots in ("1", "2") and r["status"] == "retrieved":
         try:
@@ -108,6 +110,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         else:
             if rerank_enabled:
                 row = next((hit for hit in table_hits if hit.get("chunk_id")), None)
+                reserved_row_id = row["chunk_id"] if row else None
                 pool = rerank_pool(candidates, row)
                 candidate_ids = [hit["chunk_id"] for hit in pool]
                 rerank_debug = {
@@ -121,7 +124,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                     rerank_debug["fallback_reason"] = "no_table_row" if row is None else "too_few_candidates"
                 else:
                     version = row.get("data_version")
-                    if version:
+                    if version and not evidence_links:
                         rerank_cache_key = cache.key(
                             question, candidate_ids + [row["chunk_id"]], GEN_MODEL,
                             SYSTEM + "\n" + rerank_system_prompt(pool),
@@ -147,6 +150,28 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                             rerank_cache_key = None
                         else:
                             hits = selected + [row]
+    menu_debug = []
+    menu_before = [hit["chunk_id"] for hit in hits]
+    if rerank_enabled and rerank_debug is not None and 'pool' in locals():
+        from src.menu_selection import prefer_menu
+        hits, menu_debug = prefer_menu(question, hits, pool, r.get("target_models") or [], reserved_row_id)
+        if menu_debug:
+            out = None
+            rerank_cache_key = None
+    link_debug = None
+    if evidence_links and r["status"] == "retrieved" and hits:
+        from pathlib import Path
+        from src.evidence_links import expand, load_index
+
+        try:
+            chunks = Path(__file__).resolve().parents[1] / "data/processed/chunks.jsonl"
+            hits, link_debug = expand(
+                question, hits, r.get("target_models") or [], CFG["max_context_chunks"],
+                load_index(str(chunks), evidence_links), reserved_row_id,
+            )
+        except (OSError, ValueError, KeyError, TypeError):
+            logging.getLogger(__name__).warning("Evidence links unavailable", exc_info=True)
+            link_debug = {"error": "invalid_evidence_links"}
     debug = {"retrieval_status": r["status"], "reason": r.get("reason"), "target_models": r.get("target_models"),
              "sibling_error": r.get("sibling_error"),
              "candidates": [[h.get("chunk_id"), h.get("source_pdf_page"), round(float(h.get("score", 0)), 4)] for h in hits]}
@@ -163,6 +188,10 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
             for model in (r.get("target_models") or [])
         }
         debug["rerank"] = rerank_debug
+    if link_debug is not None:
+        debug["evidence_link"] = link_debug
+    debug["menu_selection"] = menu_debug
+    debug["menu_selection_before_ids"] = menu_before
     if rewrite_debug is not None:
         debug["rewrite"] = rewrite_debug
     if with_hits:  # Streamlit 화면에서 후보 원문까지 보여줄 때만 (로그엔 안 넣음)
