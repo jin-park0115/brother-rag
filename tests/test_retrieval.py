@@ -109,5 +109,32 @@ class TestRetrieval(unittest.TestCase):
         mock_search.assert_not_called()
 
 
+class TestDecomposedRetrieval(unittest.TestCase):
+    @patch.dict("os.environ", {"RETRIEVAL_DECOMPOSE": "1", "RETRIEVAL_SIBLING_K": "0"})
+    @patch("src.retriever.hybrid_search")
+    def test_elliptical_second_question_keeps_feature_and_model(self, mock_search):
+        mock_search.return_value = [{"chunk_id": "base", "rank": 1}]
+        question = "DCP-T830DW에서 양면 복사 메뉴는 어디인가요? DCP-T730DW에도 있나요?"
+        result = retrieve(question, mode="hybrid", top_k=20)
+        self.assertEqual(result["status"], "retrieved")
+        queries = [call.kwargs for call in mock_search.call_args_list]
+        self.assertEqual([q["target_models"] for q in queries],
+                         [["DCP-T830DW"], ["DCP-T830DW"], ["DCP-T730DW"], ["DCP-T730DW"]])
+        self.assertIn("양면 복사", queries[-1]["question"])
+        self.assertNotIn("DCP-T830DW", queries[-1]["question"])
+
+    def test_part_search_promotes_two_distinct_hits_and_keeps_fallback_order(self):
+        from src.retriever import _search_parts
+        original = [{"chunk_id": f"base-{i}", "rank": i} for i in range(1, 7)]
+        search = unittest.mock.Mock(side_effect=[
+            original,
+            [{"chunk_id": "part-a", "rank": 1}],
+            [{"chunk_id": "part-b", "rank": 1}],
+        ])
+        hits = _search_parts(search, "question", None, None, 20, ["part a", "part b"])
+        self.assertEqual([hit["chunk_id"] for hit in hits[:4]], ["base-1", "base-2", "part-a", "part-b"])
+        self.assertEqual([hit for hit in hits if hit["rank"] <= 5], original[:5])
+
+
 if __name__ == "__main__":
     unittest.main()
