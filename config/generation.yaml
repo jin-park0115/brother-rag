@@ -11,6 +11,7 @@ llms:
     api_key_env: OPENAI_API_KEY
     model: gpt-6-luna                    # 팀 키로 쓸 수 있는 생성 모델 (models.list 확인, 11/21)
     temperature: null                    # 이 모델은 temperature=0 미지원 → 기본값(1)
+    reasoning_effort: low                # 8차 초경량: 답변 추론 토큰 축소 (ANSWER_REASONING 으로 덮어쓰기)
   ollama:
     base_url: http://localhost:11434/v1  # Ollama의 OpenAI 호환 API (로컬, 무료)
     api_key_env: null

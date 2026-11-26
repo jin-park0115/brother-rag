@@ -77,7 +77,7 @@ def rerank_input_pool(pool):
     if variant in ("A", "B"):
         direct = [hit for hit in pool if not hit.get("outside_target")]
         outside = [hit for hit in pool if hit.get("outside_target")]
-        return direct[:12] + outside[:1] if variant == "A" else direct[:15] + outside[:4]   # 초경량: 일반 12 + 보조 1
+        return direct[:10] + outside[:1] if variant == "A" else direct[:15] + outside[:4]   # 8차 초경량: 일반 10 + 보조 1
 
     limit = int(os.getenv("RETRIEVAL_RERANK_INPUT_LIMIT", str(POOL_SIZE)))
     if not GENERAL_SLOTS <= limit <= POOL_SIZE:

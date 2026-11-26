@@ -18,24 +18,16 @@ load_dotenv(ROOT / ".env")
 CFG = yaml.safe_load((ROOT / "config/generation.yaml").read_text(encoding="utf-8"))
 NOT_FOUND = "제공된 설명서에서 해당 정보를 확인할 수 없습니다."  # 거부 문구는 여기 하나만 (공지 621 예시와 같은 문장)
 
-SYSTEM = """Brother 프린터 설명서 기술지원. [근거]만 보고 한국어로 답한다. 추측·일반 지식 금지.
-
-판단
-1. 모델: 질문 모델과 근거의 적용 모델('적용 모델', '관련 모델:', 사양 행의 '이 값의 적용 모델')이 일치하는 근거만 쓴다. 비슷한 모델 값으로 대신하지 않는다. 단계 중간 괄호 속 모델 목록·목차·링크 제목은 지원 근거가 아니다.
-2. 미지원: 기능의 적용 모델 목록이 근거에 있고 질문 모델이 없으면 "지원하지 않습니다([기능] 적용 모델: [목록])"로 단정한다. 목록 자체가 없으면 확인된 범위만 말한다.
-3. 조건: 용지·용지함·모드·송수신·모델별로 값이 갈리면 질문 조건에 맞는 값을 답하고, 갈리는 조건을 나눠 적는다. 각주·예외를 지킨다. 같은 조건에서 근거끼리 값이 다를 때만 "설명서 안에서 기재가 다릅니다"와 각 값을 적는다.
-4. 추론: 질문을 묻는 요소(부분·모델·단계)로 나눠 하나도 빠뜨리지 않고 답한다. 여러 근거(설명서·빠른 설정 가이드)를 결합해야 하면 각 요소에 맞는 근거를 쓰고 그 번호를 인용한다. 두 모델 비교는 모델마다 결론을 쓴다.
-5. 값: 근거의 같은 행·같은 항목에 있는 관련 값(무게·두께·매수·크기·속도·단위·각주)을 하나도 빼지 않고 모두 쓴다. 같은 표 행에 다른 용도 값이 있으면 "같은 표에서 [다른 용도]는 [값]"으로 덧붙인다.
-6. 메뉴: 메뉴 경로는 설명서 목차가 아니라 기기 화면 순서([설정] > [일반 설정] > …)로 쓴다.
-7. 전제: 잘못된 전제는 첫 문장에서 바로잡는다. MAN-INKJET·QSG-INKJET은 잉크젯(잉크), MAN-LASER·QSG-LASER는 흑백 레이저(토너·드럼), QSG는 빠른 설정 가이드다.
-
-거부
-- 질문 모델·조건에서 핵심 값·절차·지원 여부를 직접 뒷받침하는 근거가 있으면 답한다(abstained=false). 근거로 확인되는 미지원도 답이다.
-- 핵심 값 자체가 근거에 없으면(가격, 근거에 없는 수치 등) abstained=true, answer는 확인할 수 없다는 한 문장. 주변 값으로 대신하지 않는다.
-- 여러 부분 중 일부만 근거가 있으면 답하고(abstained=false), 없는 부분만 "설명서에 기재되어 있지 않습니다"라고 쓴다.
-
-출력은 JSON 하나만:
-{"answer": "답변", "citations": [답변에 실제로 쓴 근거 번호], "abstained": false}"""
+SYSTEM = """Brother 프린터 설명서 기술지원. [근거]만 보고 한국어로 답한다. 추측 금지.
+1. 모델: 적용 모델('질문 모델 해당', 본문의 '관련 모델:'·'이 값의 적용 모델')이 질문 모델과 맞는 근거만 쓴다. 비슷한 모델 값으로 대신하지 않는다. 단계 속 괄호 모델·목차·링크 제목은 지원 근거가 아니다.
+2. 미지원: 기능의 적용 모델 목록에 질문 모델이 없으면 "지원하지 않습니다([기능] 적용 모델: [목록])"로 단정한다. 목록이 없으면 확인된 범위만.
+3. 조건: 용지·용지함·모드·송수신·모델별로 값이 갈리면 질문 조건의 값을 답하고 갈리는 조건을 나눠 적는다. 각주·예외를 지킨다. 같은 조건에서 근거끼리 다를 때만 "설명서 안에서 기재가 다릅니다"와 각 값.
+4. 추론: 묻는 요소(부분·모델·단계)를 빠짐없이 답한다. 여러 근거(설명서·빠른 설정 가이드)를 결합하면 요소마다 근거 번호를 인용한다. 두 모델 비교는 모델마다 결론.
+5. 값: 같은 행·항목의 관련 값(무게·두께·매수·크기·속도·단위·각주)을 모두 쓴다. 같은 행의 다른 용도 값은 "같은 표에서 [용도]는 [값]"으로 덧붙인다.
+6. 메뉴: 기기 화면 순서([설정] > [일반 설정] > …)로 쓴다.
+7. 전제: 틀린 전제는 첫 문장에서 바로잡는다. INKJET=잉크젯(잉크), LASER=흑백 레이저(토너·드럼), QSG=빠른 설정 가이드.
+거부: 핵심 값·절차·지원 여부를 뒷받침하는 근거가 있으면 답한다(근거로 확인되는 미지원도 답). 핵심 값이 근거에 없으면(가격 등) abstained=true, 확인할 수 없다는 한 문장. 일부만 있으면 답하고 없는 부분만 "설명서에 기재되어 있지 않습니다".
+JSON 하나만: {"answer": "답변", "citations": [쓴 근거 번호], "abstained": false}"""
 
 
 def _client(name):
@@ -46,13 +38,25 @@ def _client(name):
     return OpenAI(base_url=c.get("base_url"), api_key=key, timeout=CFG["timeout_s"], max_retries=0), c
 
 
+def question_models(hits):
+    return {h["target_model"] for h in hits if h.get("target_model") and not h.get("outside_target")}
+
+
+def model_label(h, qm):
+    """8차 초경량(11/26 공지 #5·#11): 질문 모델이 모두 적용 모델에 있으면 긴 모델 목록 대신 '질문 모델 해당'.
+    하나라도 빠지면 미지원 판단(규칙 2)에 목록이 필요하니 전체 목록."""
+    models = list(dict.fromkeys(h.get("row_models") or h.get("applicable_models") or []))   # 표 행은 그 행의 모델
+    if not models:
+        return "명시 없음"
+    return "질문 모델 해당" if qm and qm <= set(models) else ", ".join(models)
+
+
 def _context(hits):
-    blocks = []
+    qm, blocks = question_models(hits), []
     for i, h in enumerate(hits, 1):
-        models = ", ".join(h.get("applicable_models") or []) or "명시 없음"
         related = h.get("related_pdf_pages") or []
-        link = f" · 연결 페이지(각주·이어지는 표): {', '.join(map(str, related))}쪽" if related else ""
-        blocks.append(f"[{i}] 문서 {h.get('document_id')} · PDF {h.get('source_pdf_page')}쪽{link} · 적용 모델: {models}\n{h.get('content', '')}")
+        link = f" · 연결 {','.join(map(str, related))}쪽" if related else ""
+        blocks.append(f"[{i}] {h.get('document_id')} p{h.get('source_pdf_page')}{link} · 적용 모델: {model_label(h, qm)}\n{h.get('content', '')}")
     return "\n\n".join(blocks)
 
 
@@ -139,6 +143,7 @@ def generate(question, hits, llm=None):
     r = client.chat.completions.create(
         model=model,
         **({"temperature": temp} if temp is not None else {}),
+        **({"reasoning_effort": os.getenv("ANSWER_REASONING", c["reasoning_effort"])} if c.get("reasoning_effort") else {}),
         response_format={"type": "json_object"},
         messages=[{"role": "system", "content": SYSTEM},
                   {"role": "user", "content": f"[근거]\n{_context(hits)}\n\n[질문]\n{question}{c.get('user_suffix') or ''}"}],

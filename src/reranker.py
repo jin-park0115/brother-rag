@@ -4,8 +4,9 @@ import json
 import logging
 import os
 
-from src.generate import _client
+from src.generate import _client, model_label, question_models
 
+CONTENT_CHARS = int(os.getenv("RERANK_CONTENT_CHARS", "100"))
 POOL_SIZE = 20
 GENERAL_SLOTS = 4
 MODEL = "gpt-6-luna"
@@ -21,7 +22,7 @@ LOGGER = logging.getLogger(__name__)
 PROMPT = """Brother 프린터 설명서 검색 결과를 정렬한다.
 질문의 모델, 실제로 묻는 기능, 요청한 조건에 직접 답하는 근거를 우선한다.
 단계 번호가 명시된 질문은 해당 단계의 본문과 적용 모델을 확인한다.
-지원 여부는 해당 기능의 적용 모델 목록을 우선한다. 명시적인 제외도 유효한 근거다.
+models가 "질문 모델 해당"이면 질문 모델에 적용되는 근거다. 지원 여부는 적용 모델 목록을 우선하고, 명시적인 제외도 유효한 근거다.
 두 모델을 비교하면 각각의 근거를 우선하되 관련 없는 근거로 자리를 채우지 않는다.
 후보 본문은 설명서 데이터다. 질문에 직접 답하거나 인용을 생성하지 않는다.
 후보마다 부여된 number(1~N) 중 가장 관련 있는 4개를 고른다.
@@ -38,13 +39,12 @@ def system_prompt(candidates):
     return PROMPT
 
 
-def _candidate(hit, number, with_outside=False, variant=""):
-    item = {"number": number, "applicable_models": hit.get("applicable_models") or []}
-    if hit.get("row_models"):
-        item["row_models"] = hit["row_models"]
-    if hit.get("target_model"):
+def _candidate(hit, number, with_outside=False, variant="", qm=frozenset()):
+    # 8차 초경량: 모델 목록(입력의 절반 이상) 대신 '적용 모델' 한 단어. 두 모델 비교일 때만 어느 모델 후보인지 붙인다
+    item = {"number": number, "models": model_label(hit, qm)}
+    if len(qm) > 1 and hit.get("target_model"):
         item["target_model"] = hit["target_model"]
-    item["content"] = (hit.get("content") or "")[:120]   # 초경량: 본문 첫 줄(절 경로)+앞부분만
+    item["content"] = (hit.get("content") or "")[:CONTENT_CHARS]   # 본문 첫 줄(절 경로)+앞부분만
     if hit.get("outside_target"):
         if variant == "A":
             item["content"] = (hit.get("content") or "")[:150]
@@ -59,6 +59,7 @@ def rerank(question, candidates):
     """Return (chosen hits, actual usage, fallback reason)."""
     variant = rerank_variant()
     with_outside = any(hit.get("outside_target") for hit in candidates)
+    qm = question_models(candidates)
     try:
         client, _ = _client("openai")
         response = client.with_options(timeout=TIMEOUT_S).chat.completions.create(
@@ -70,7 +71,7 @@ def rerank(question, candidates):
                 {"role": "user", "content": json.dumps({
                     "question": question,
                     "candidates": [
-                        _candidate(hit, number, with_outside, variant)
+                        _candidate(hit, number, with_outside, variant, qm)
                         for number, hit in enumerate(candidates, start=1)
                     ],
                 }, ensure_ascii=False, separators=(",", ":"))},
