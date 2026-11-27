@@ -155,6 +155,16 @@ def procedure_index(path, modified_ns, size):
     return anchors, children
 
 
+# Ignore words common to most menu titles when comparing their subject matter.
+PROCEDURE_GENERIC_TERMS = {"변경", "설정", "제품", "방법", "메뉴", "경로", "절차", "단계", "용지"}
+
+
+def procedure_terms(text):
+    text = text.casefold().replace("종류", "유형")
+    text = re.sub(r"수신(?:한|된)", "수신", text)
+    return set(re.findall(r"[가-힣a-z]{2,}", text)) - PROCEDURE_GENERIC_TERMS
+
+
 def procedure_hit(query, candidates, model, source, seen):
     if os.getenv("RETRIEVAL_PROCEDURE_CHILDREN") != "1" or not PROCEDURE_QUERY.search(query):
         return None
@@ -165,6 +175,8 @@ def procedure_hit(query, candidates, model, source, seen):
     except (OSError, ValueError, KeyError, TypeError):
         LOGGER.warning("Procedure supplement unavailable; keeping normal results")
         return None
+    query_terms = procedure_terms(query)
+    ranked = {}
     for hit in candidates[:5]:
         if hit.get("outside_target") or hit["chunk_id"] not in anchors:
             continue
@@ -172,9 +184,21 @@ def procedure_hit(query, candidates, model, source, seen):
         if not applies(anchor, model, source):
             continue
         matches = [row for row in children.get(key, ()) if applies(row, model, source)]
-        if len(matches) == 1 and matches[0]["chunk_id"] not in seen:
-            return matches[0]
-    return None
+        if len(matches) != 1:
+            continue
+        # Match title terms inside query words as Korean particles may be attached.
+        score = sum(any(term in word for word in query_terms)
+                    for term in procedure_terms(key[-1][-1]))
+        child = matches[0]
+        ranked[child["chunk_id"]] = (score, child)
+
+    ordered = sorted(ranked.values(), key=lambda pair: pair[0], reverse=True)
+    if not ordered or not ordered[0][0]:
+        return None
+    if len(ordered) > 1 and ordered[0][0] == ordered[1][0]:
+        return None
+    child = ordered[0][1]
+    return child if child["chunk_id"] not in seen else None
 
 
 def augment(query, candidates, model, top_k, search_lexical):
