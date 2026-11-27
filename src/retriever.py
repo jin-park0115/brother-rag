@@ -5,6 +5,7 @@ import os
 from src.model_router import extract_models, load_models
 from src.vector_search import vector_search
 from src.hybrid_search import hybrid_search
+from src.day9_search_augment import augment, enabled, expand_model_aliases
 
 # 같은 제품군 보조 후보 (기본 3: 4차 제출 설정. 0으로 두면 꺼짐 = 기존 4차 빌드와 동일)
 # 모델 필터는 '질문 모델에 적용되는 청크'만 남겨서, "그 기능은 다른 모델 전용 → 미지원"이라는 근거
@@ -121,7 +122,9 @@ def retrieve(query, target_models=None, mode="vector", top_k=5, extra_queries=No
         return result
 
     # 1. 질문에서 모델명 추출
-    routing = extract_models(query)
+    augment_search = mode == "hybrid" and top_k > FALLBACK_DEPTH and enabled()
+    search_query = expand_model_aliases(query, load_models()) if augment_search else query
+    routing = extract_models(search_query)
     routing_status = routing["routing_status"]
 
     # 대상 모델 + 대상 외 모델이 같이 있으면 대상 모델 부분은 검색 (#29 리뷰: 전체 거부보다 점수상 유리)
@@ -136,7 +139,7 @@ def retrieve(query, target_models=None, mode="vector", top_k=5, extra_queries=No
         family = family_models(query) if routing_status == "missing_model" else None
         try:
             result["candidates"] = _search_with_rewrites(
-                hybrid_search if mode == "hybrid" else vector_search, query, extra_queries, family, top_k)
+                hybrid_search if mode == "hybrid" else vector_search, search_query, extra_queries, family, top_k)
         except Exception as exc:
             result["status"] = "retrieval_error"
             result["reason"] = type(exc).__name__
@@ -175,7 +178,11 @@ def retrieve(query, target_models=None, mode="vector", top_k=5, extra_queries=No
     try:
         for model in detected_models:
             candidates = _search_with_rewrites(
-                hybrid_search if mode == "hybrid" else vector_search, query, extra_queries, [model], top_k)
+                hybrid_search if mode == "hybrid" else vector_search, search_query, extra_queries, [model], top_k)
+
+            if augment_search:
+                from src.bm25_search import bm25_search
+                candidates = augment(search_query, candidates, model, top_k, bm25_search)
 
             for candidate in candidates:
                 candidate["target_model"] = model

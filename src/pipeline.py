@@ -202,6 +202,11 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     debug = {"retrieval_status": r["status"], "reason": r.get("reason"), "target_models": r.get("target_models"),
              "sibling_error": r.get("sibling_error"),
              "candidates": [[h.get("chunk_id"), h.get("source_pdf_page"), round(float(h.get("score", 0)), 4)] for h in hits]}
+    if os.getenv("RETRIEVAL_SEARCH_AUGMENT") == "1":
+        debug["search_augment"] = [
+            {"chunk_id": hit["chunk_id"], "kind": hit["search_augment"]}
+            for hit in candidates if "search_augment" in hit
+        ]
     if direct_hit is not None:
         debug["spec_lookup"] = {"chunk_id": direct_hit["chunk_id"], "rerank_skipped": True}
     if slots in ("1", "2") and mode == "hybrid":
