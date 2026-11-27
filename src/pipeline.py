@@ -8,7 +8,7 @@ from src import cache
 from src.day9_lookup import lookup
 from src.day9_local_rerank import rerank_local
 from src.generate import CFG, NOT_FOUND, SYSTEM, answer_settings, generate
-from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, api_pool_size, rerank, system_prompt as rerank_system_prompt
+from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, api_pool_size, positive_setting, rerank, system_prompt as rerank_system_prompt
 from src.query_rewrite import rewrite, rewrite_setting
 from src.retriever import retrieve
 
@@ -84,7 +84,8 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     if direct_hit is not None:
         rerank_enabled = False
     local_enabled = rerank_enabled and os.getenv("RETRIEVAL_LOCAL_RERANK") == "1"
-    pool_size = 30 if local_enabled else api_pool_size()
+    # 로컬 리랭크 후보 수: 기본 30 (다라 v2), 실험용으로만 RETRIEVAL_LOCAL_RERANK_POOL_SIZE로 조정 (5~30)
+    pool_size = positive_setting("RETRIEVAL_LOCAL_RERANK_POOL_SIZE", 30, GENERAL_SLOTS + 1, 30) if local_enabled else api_pool_size()
     # 질의 재작성: 리랭킹 후보를 모을 때만. 실패하면 재작성 없이 기존 검색 (답변은 막지 않음)
     rewrite_debug, rewrite_usage, extra_queries = None, {}, None
     if rerank_enabled and rewrite_setting() == "1" and question.strip():
