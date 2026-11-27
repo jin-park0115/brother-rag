@@ -14,7 +14,8 @@ def load_model(path):
 
 def rerank_local(question, candidates, slots):
     try:
-        path = Path(os.environ["RETRIEVAL_LOCAL_RERANK_MODEL"])
+        # 9차 제출 설정: 이 노트북에 받아 둔 BGE가 기본 (다른 위치면 환경 변수로)
+        path = Path(os.getenv("RETRIEVAL_LOCAL_RERANK_MODEL", r"C:\Dev\models\bge-reranker-v2-m3"))
         if not path.is_dir():
             return None, "local_model_unavailable"
         model = load_model(str(path.resolve()))

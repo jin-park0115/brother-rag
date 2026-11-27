@@ -34,7 +34,7 @@ BPS = re.compile(r"(?<![\d.,])((?:\d{1,3}(?:,\d{3})+|\d+))\s*bps(?![A-Za-z])", r
 
 
 def enabled():
-    return os.getenv("RETRIEVAL_SEARCH_AUGMENT") == "1"
+    return os.getenv("RETRIEVAL_SEARCH_AUGMENT", "1") == "1"   # 9차 제출 설정: 기본 켜짐
 
 
 def expand_model_aliases(query, supported_models):
@@ -166,7 +166,7 @@ def procedure_terms(text):
 
 
 def procedure_hit(query, candidates, model, source, seen):
-    if os.getenv("RETRIEVAL_PROCEDURE_CHILDREN") != "1" or not PROCEDURE_QUERY.search(query):
+    if os.getenv("RETRIEVAL_PROCEDURE_CHILDREN", "1") != "1" or not PROCEDURE_QUERY.search(query):  # 9차 제출 설정: 기본 켜짐
         return None
     path = chunks_path()
     try:

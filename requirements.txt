@@ -11,3 +11,7 @@ streamlit==1.67.0
 pymupdf==2.1
 rank-bm25==0.2.2
 kiwipiepy==0.25.1
+# 9차(11/27) 로컬 리랭크 BGE (bge-reranker-v2-m3). torch는 CPU 빌드: pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0
+sentence-transformers==6.3.0
+transformers==5.24.1

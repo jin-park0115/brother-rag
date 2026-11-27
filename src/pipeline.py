@@ -15,6 +15,9 @@ from src.retriever import retrieve
 GEN_MODEL = os.getenv("OPENAI_MODEL", CFG["llms"][CFG["default_llm"]]["model"])
 EMBED_MODEL = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
 DEFAULT_TABLE_SLOTS = "1"  # 4차(11/24): Hybrid 4 + 사양표 행 1 ("4+1"). 0이면 순수 Hybrid 5
+# 근거 링크: 8차부터 쓰던 links_8004.jsonl이 기본 (파일이 없으면 꺼짐) — 9차 제출 설정 = 코드 기본값
+_LINKS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "processed", "links_8004.jsonl")
+DEFAULT_EVIDENCE_LINKS = _LINKS if os.path.isfile(_LINKS) else None
 
 
 DEFAULT_RERANK = "1"  # 4차(11/24): Hybrid 후보 20 → gpt-6-luna 리랭킹 4 + 사양표 행 1. 0이면 4+1만
@@ -83,9 +86,9 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     direct_hit = lookup(question) if rerank_enabled else None
     if direct_hit is not None:
         rerank_enabled = False
-    local_enabled = rerank_enabled and os.getenv("RETRIEVAL_LOCAL_RERANK") == "1"
-    # 로컬 리랭크 후보 수: 기본 30 (다라 v2), 실험용으로만 RETRIEVAL_LOCAL_RERANK_POOL_SIZE로 조정 (5~30)
-    pool_size = positive_setting("RETRIEVAL_LOCAL_RERANK_POOL_SIZE", 30, GENERAL_SLOTS + 1, 30) if local_enabled else api_pool_size()
+    # 9차 제출 설정 = 코드 기본값 (환경 변수 없이 띄워도 6단계 평가와 같게): BGE 로컬 리랭크, 후보 20
+    local_enabled = rerank_enabled and os.getenv("RETRIEVAL_LOCAL_RERANK", "1") == "1"
+    pool_size = positive_setting("RETRIEVAL_LOCAL_RERANK_POOL_SIZE", 20, GENERAL_SLOTS + 1, 30) if local_enabled else api_pool_size()
     # 질의 재작성: 리랭킹 후보를 모을 때만. 실패하면 재작성 없이 기존 검색 (답변은 막지 않음)
     rewrite_debug, rewrite_usage, extra_queries = None, {}, None
     if rerank_enabled and rewrite_setting() == "1" and question.strip():
@@ -108,7 +111,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     rerank_debug = None
     rerank_usage = {}
     rerank_cache_key = None
-    evidence_links = os.getenv("RETRIEVAL_EVIDENCE_LINKS") if rerank_enabled else None
+    evidence_links = os.getenv("RETRIEVAL_EVIDENCE_LINKS", DEFAULT_EVIDENCE_LINKS) if rerank_enabled else None
     reserved_row_id = None
     out = None
     if direct_hit is None and mode == "hybrid" and slots in ("1", "2") and r["status"] == "retrieved":
@@ -203,7 +206,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     debug = {"retrieval_status": r["status"], "reason": r.get("reason"), "target_models": r.get("target_models"),
              "sibling_error": r.get("sibling_error"),
              "candidates": [[h.get("chunk_id"), h.get("source_pdf_page"), round(float(h.get("score", 0)), 4)] for h in hits]}
-    if os.getenv("RETRIEVAL_SEARCH_AUGMENT") == "1":
+    if os.getenv("RETRIEVAL_SEARCH_AUGMENT", "1") == "1":
         debug["search_augment"] = [
             {"chunk_id": hit["chunk_id"], "kind": hit["search_augment"]}
             for hit in candidates if "search_augment" in hit
