@@ -11,6 +11,8 @@
 - ST28: 레이저 p623 크기 기호 뜻 (* 너비, ** 높이, *** 깊이) — 표 쪽 조각에도 '높이'가 검색되게
 - C-F03: 잉크젯 p26 그림 설명의 '외부 측면' → '외부' (본문은 '제품 외부'만 씀. '측면'은 근거 없는 해석)
 - Q06 별칭(텍스트 근거): 기지국 ID ↔ 스테이션 ID ↔ 송신 팩스 머리글 이름 — 설정 절 4개 + 메뉴 행 3개
+- 레이저 메뉴 행 시작 버튼(RC06·RC09): 2줄 LCD 표 '메뉴 >', 터치 설정표 '[설정] >' (+2줄 MFC 팩스 행 (팩스) 버튼 참고)
+- RC05: 2줄 LCD DCP 표의 에뮬레이션 조건 메뉴 행 18개에 'HL-L2464DW는 에뮬레이션 적용 모델 아님' 참고
 """
 import hashlib
 import json
@@ -56,6 +58,31 @@ REPLACE = {
     "MAN-INKJET-CVT830#p26#g01": ("USB 포트가 제품 외부 측면에 있음", "USB 포트가 제품 외부에 있음"),
 }
 
+# 레이저 설정표 메뉴 행: 경로가 표의 첫 열([일반 설정]·[모든 설정])부터라 시작 버튼이 없음 → 절차 쪽 표기대로 붙임
+#  - 2줄 LCD 모델 절차: "1. 메뉴을 누릅니다." (예: p552 토너 절약, p559 저소음 — HL-L2464DW/DCP-L2605DW/DCP-L2640DW/MFC-L2800DW/MFC-L2805DW)
+#  - 2줄 LCD MFC 팩스 절차 일부: "1. (팩스)를 누릅니다. 2. 메뉴을 누릅니다." (예: p165·p173·p176·p188)
+#  - 터치패널 모델 절차: "[설정] > [모든 설정] > …" (예: p549 기지국 ID)
+#  - 기능 표(터치)는 홈 화면 버튼([팩스]·[복사] 등)부터라 그대로 둠. 잉크젯 메뉴 행은 이미 '메뉴 >'·'설정 >'로 시작
+FAX_NOTE = "\n참고: MFC-L2800DW/MFC-L2805DW의 팩스 관련 절차 일부는 먼저 (팩스) 버튼을 누른 뒤 메뉴를 누릅니다."
+EMU_NOTE = ("\n참고: 이 메뉴는 프린터 에뮬레이션 지원 모델에만 있습니다. HL-L2464DW는 사양표(627쪽) 에뮬레이션"
+            "(PCL6, BR-Script3, PDF 버전 1.7) 적용 모델 목록에 없습니다(적용: DCP-L2605DW, DCP-L2640DW, MFC-L2805DW, MFC-L2885DW).")
+
+
+def menu_fix(r):
+    t = r["content"]
+    if r["document_id"] != "MAN-LASER-CVL2508" or "#menu" not in r["chunk_id"]:
+        return t
+    head = t.split("\n", 1)[0]
+    if "설정 테이블 (2줄 LCD" in head:
+        t = t.replace("메뉴 경로: [", "메뉴 경로: 메뉴 > [")
+        if "(2줄 LCD MFC 모델)" in head and "메뉴 경로: 메뉴 > [팩스]" in t:
+            t += FAX_NOTE
+        if "(2줄 LCD DCP 모델)" in head and "(프린터 에뮬레이션 지원 모델의 경우)" in head:
+            t += EMU_NOTE
+    elif "설정표 (2.7\" 터치패널 MFC 모델" in head:
+        t = t.replace("메뉴 경로: [모든 설정]", "메뉴 경로: [설정] > [모든 설정]")
+    return t
+
 
 def main():
     # 바뀌지 않은 줄은 원문 바이트 그대로 둔다 (줄바꿈 LF 유지 — Windows write_text의 CRLF 변환 방지)
@@ -65,9 +92,13 @@ def main():
     missing = (set(APPEND) | set(REPLACE)) - ids
     assert not missing, f"대상 청크 없음: {missing}"
     changed = []
+    menu_n = 0
     for i, r in enumerate(rows):
         cid = r["chunk_id"]
-        if cid not in APPEND and cid not in REPLACE:
+        before = r["content"]
+        r["content"] = menu_fix(r)
+        menu_n += r["content"] != before
+        if cid not in APPEND and cid not in REPLACE and r["content"] == before:
             continue
         if cid in APPEND:
             assert APPEND[cid].strip() not in r["content"], f"이미 적용됨: {cid}"
@@ -78,7 +109,8 @@ def main():
             r["content"] = r["content"].replace(old, new)
         lines[i] = json.dumps(r, ensure_ascii=False)
         changed.append(cid)
-    assert len(changed) == len(APPEND) + len(REPLACE) and len(rows) == len(ids)
+    assert set(APPEND) | set(REPLACE) <= set(changed) and len(rows) == len(ids)
+    print(f"메뉴 행 시작 버튼·에뮬레이션 참고: {menu_n}개")
     OUT.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     sha = hashlib.sha256(OUT.read_bytes()).hexdigest()
     print(f"{len(rows)} chunks, {len(changed)} changed → {OUT.relative_to(ROOT)} sha256 {sha}")
