@@ -38,25 +38,28 @@ REPLACE = {
 
 
 def main():
-    rows = [json.loads(l) for l in SRC.read_text(encoding="utf-8").splitlines() if l.strip()]
+    # 바뀌지 않은 줄은 원문 바이트 그대로 둔다 (줄바꿈 LF 유지 — Windows write_text의 CRLF 변환 방지)
+    lines = [l for l in SRC.read_bytes().decode("utf-8").split("\n") if l.strip()]
+    rows = [json.loads(l) for l in lines]
     ids = {r["chunk_id"] for r in rows}
     missing = (set(APPEND) | set(REPLACE)) - ids
     assert not missing, f"대상 청크 없음: {missing}"
     changed = []
-    for r in rows:
+    for i, r in enumerate(rows):
         cid = r["chunk_id"]
+        if cid not in APPEND and cid not in REPLACE:
+            continue
         if cid in APPEND:
             assert APPEND[cid].strip() not in r["content"], f"이미 적용됨: {cid}"
             r["content"] += APPEND[cid]
-            changed.append(cid)
         if cid in REPLACE:
             old, new = REPLACE[cid]
             assert r["content"].count(old) == 1, f"바꿀 문구가 1번이 아님: {cid}"
             r["content"] = r["content"].replace(old, new)
-            changed.append(cid)
+        lines[i] = json.dumps(r, ensure_ascii=False)
+        changed.append(cid)
     assert len(changed) == len(APPEND) + len(REPLACE) and len(rows) == len(ids)
-    text = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
-    OUT.write_text(text, encoding="utf-8")
+    OUT.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     sha = hashlib.sha256(OUT.read_bytes()).hexdigest()
     print(f"{len(rows)} chunks, {len(changed)} changed → {OUT.relative_to(ROOT)} sha256 {sha}")
     for cid in changed:
