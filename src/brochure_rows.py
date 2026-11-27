@@ -22,6 +22,7 @@ import pymupdf
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data/processed/brochure_rows_c.jsonl"
+REC = ROOT / "data/processed/brochure_records_c.jsonl"   # 모델 × 항목 × 조건 × 출처 조회 레코드 (다라 직접 조회용)
 DATA_VERSION = "c_brochure_v1"
 INK, LAS = "BRO-INKJET-T830", "BRO-LASER-L2805"
 NAME = {INK: "잉크젯 브로슈어", LAS: "흑백 레이저 브로슈어"}
@@ -171,7 +172,7 @@ SPEC = {INK: [
     (5, "복사 기능", "복사 해상도", [((L2805,), ["600 × 600 dpi"])], [], []),
     (5, "복사 기능", "축소/확대 비율", [((L2805,), ["25 % - 400 % (1 % 단위 조정)"])], [], []),
     (5, "복사 기능", "복사 기능", [((L2805,), ["다중 복사: Sort/Stack, N in 1"])], [], []),
-    (5, "스캔 기능", "스캔 속도 (흑백/컬러)", [((L2805,), ["[A4] 22.5 / 7.5 ipm"])], ["i"], ["A4 기준 흑백 22.5 ipm / 컬러 7.5 ipm"]),
+    (5, "스캔 기능", "스캔 속도 (흑백/컬러)", [((L2805,), ["[A4] 22.5 / 7.5 ipm"])], ["i"], ["흑백: [A4] 22.5 ipm / 컬러: [A4] 7.5 ipm"]),
     (5, "스캔 기능", "스캐너 (방식)", [((L2805,), ["CIS"])], [], []),
     (5, "스캔 기능", "해상도", [((L2805,), ["[광학] 최대 1,200 × 1,200 dpi / [확장] 최대 19,200 × 19,200 dpi"])], [], []),
     (5, "스캔 기능", "Scan To 기능", [((L2805,), ["Sharepoint (Windows 전용), 이메일, 이메일 서버, 이미지, OCR, 파일, FTP, FTPS"])], [], []),
@@ -190,7 +191,7 @@ SPEC = {INK: [
     (5, "용지 사용", "출력 용지함 (인쇄면이 아래로)", [((L2805,), ["120 매"])], [], []),
     (5, "용지 사용", "자동 문서 급지대 (ADF)", [((L2805,), ["50 매"])], [], []),
     (5, "용지 사용", "사용 가능 용지 무게 (표준 용지함/수동 급지대)", [((L2805,), ["60 - 163 g/㎡ / 60 - 230 g/㎡"])], [],
-     ["표준 용지함 60 - 163 g/㎡ / 수동 급지대 60 - 230 g/㎡"]),
+     ["표준 용지함: 60 - 163 g/㎡ / 수동 급지대: 60 - 230 g/㎡"]),
     (5, "용지 사용", "사용 가능 용지 크기 (표준 용지함)", [((L2805,), [
         "A4, Letter, B5 (ISO), A5, A5 (긴 쪽), A6, Executive, A4 Short, 16 K (195 × 270 mm)"])], [], []),
     (5, "기타", "프로세서 속도", [((L2805,), ["600 MHz"])], [], []),
@@ -201,10 +202,10 @@ SPEC = {INK: [
                                           "Linux: CUPS, LPD/LPRng (x86/x64 환경)"])], [], []),
     (5, "기타", "유틸리티 및 솔루션", [((L2805,), ["BRAdmin Light, BRAdmin Pro4: Windows (Download 방식)"])], [], []),
     (5, "기타", "보안 기능", [((L2805,), ["잠금 세팅, 네트워크 보안"])], [], []),
-    (5, "기타", "전력 소비량 (인쇄/대기)", [((L2805,), ["약 470 W / 43 W"])], [], ["인쇄 시 약 470 W / 대기 시 43 W"]),
+    (5, "기타", "전력 소비량 (인쇄/대기)", [((L2805,), ["약 470 W / 43 W"])], [], ["인쇄: 약 470 W / 대기: 43 W"]),
     (5, "기타", "전원", [((L2805,), ["220 - 240 V, AC 50/60 Hz"])], [], []),
     (5, "기타", "소음 수준 (인쇄/저소음 인쇄)", [((L2805,), ["LpAm = 49 dB(A) / 44 dB(A)"])], ["ii"],
-     ["인쇄 시 49 dB(A) / 저소음 인쇄 시 44 dB(A)"]),
+     ["인쇄: 49 dB(A) / 저소음 인쇄: 44 dB(A)"]),
     (5, "소모품", "표준 토너", [((L2805,), ["TN2560", "1,200 페이지"])], ["iii"], []),
     (5, "소모품", "대용량 토너", [((L2805,), ["TN2560XL", "3,000페이지"])], ["iii"], []),
     (5, "소모품", "드럼", [((L2805,), ["DR2560", "15,000페이지"])], [], []),
@@ -347,6 +348,34 @@ def build():
     return out
 
 
+BW = re.compile(r"^(최대 )?(.+?)\(흑백\) 및 (.+?)\(컬러\)$")
+COND = re.compile(r"^([^:/]{1,20}): (.+)$")   # 풀이 줄 "A4: 최대 34 ppm / Letter: 최대 36 ppm" → 조건별 값
+
+
+def records(rows):
+    """같은 검수 데이터(SPEC)에서 모델 × 항목 × 조건 × 출처 조회 레코드. 행 청크와 chunk_id로 연결된다."""
+    ids = {(r["document_id"], r["source_pdf_page"], r["section"]): r["chunk_id"] for r in rows}
+    out = []
+    for doc, spec in SPEC.items():
+        for p, group, item, cells, feet, notes in spec:
+            sec = f"사양표 > {group} > {item}" if group != item else f"사양표 > {item}"
+            split = [m.groups() for s in notes for part in s.split(" / ") if (m := COND.match(part.strip()))]
+            if not split and (m := BW.match(" ".join(cells[0][1]))):   # "최대 X(흑백) 및 Y(컬러)" → 흑백/컬러 레코드
+                split = [("흑백", f"{m[1]}{m[2]}".strip()), ("컬러", f"{m[1]}{m[3]}".strip())]
+            for ms, vals in cells:
+                raw = " ".join(vals)
+                pairs = split if split and raw != NONE else [(None, raw)]
+                for model in ms:
+                    for cond, value in pairs:
+                        out.append({
+                            "model": model, "document_id": doc, "source_pdf_page": p, "group": group, "item": item,
+                            "condition": cond, "value": value, "raw_value": raw, "available": raw != NONE,
+                            "footnotes": [{"mark": k, "text": foot_text(doc, k)} for k in feet],
+                            "chunk_id": ids[(doc, p, sec)], "data_version": DATA_VERSION,
+                        })
+    return out
+
+
 def demo(rows):
     """함정 값 자가 점검 — 병합 셀·비대상 열 처리가 깨지면 실패."""
     by = {(r["document_id"], r["title"], r["source_pdf_page"]): r["content"] for r in rows}
@@ -360,6 +389,14 @@ def demo(rows):
     for bad in ("HL-L2400D", "DCP-T236", "DCP-T436W", "DCP-T536DW", "150 매", "64 MB", "7.1 kg", "440 W"):
         assert bad not in all_text, bad
     assert len({r["chunk_id"] for r in rows}) == len(rows)
+    rec = {(r["model"], r["item"], r["condition"]): r for r in records(rows)}
+    assert rec[(L2805, "인쇄 속도 (A4/Letter)", "A4")]["value"] == "최대 34 ppm"
+    assert rec[(L2805, "인쇄 속도 (A4/Letter)", "Letter")]["value"] == "최대 36 ppm"
+    assert rec[(T930, "제품 크기", None)]["raw_value"].endswith("(9.7kg)")
+    assert rec[(T830, "모뎀 속도", None)]["available"] is False
+    assert rec[(T930, "모뎀 속도", None)]["value"] == "14.4kbps"
+    assert rec[(T730, "인쇄 속도(ESAT)", "컬러")]["value"] == "최대 15.5 ipm"
+    assert rec[(T830, "복사 속도(FCOT)", "흑백")]["value"] == "최대 10.5초"   # "14.4kbps = 14,400bps"는 조건 분리 대상 아님
 
 
 if __name__ == "__main__":
@@ -370,5 +407,8 @@ if __name__ == "__main__":
     rows = build()
     demo(rows)
     OUT.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    recs = records(rows)
+    REC.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
     kinds = {k: sum(r["chunk_type"] == k for r in rows) for k in ("spec_row", "promo")}
-    print(f"{len(rows)} chunks {kinds} → {OUT.relative_to(ROOT)} (원문 대조·함정 값 점검 통과)")
+    print(f"{len(rows)} chunks {kinds} → {OUT.relative_to(ROOT)}, {len(recs)} records → {REC.relative_to(ROOT)} "
+          "(원문 대조·함정 값 점검 통과)")
