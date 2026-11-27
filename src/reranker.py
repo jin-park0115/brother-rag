@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 
 from src.generate import _client
 
@@ -30,12 +31,25 @@ def system_prompt(candidates):
     return PROMPT
 
 
+def positive_setting(name, default, minimum, maximum):
+    try:
+        value = int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+    return value if minimum <= value <= maximum else default
+
+
+def api_pool_size():
+    return positive_setting("RETRIEVAL_RERANK_POOL_SIZE", POOL_SIZE, GENERAL_SLOTS + 1, POOL_SIZE)
+
+
 def _candidate(hit, with_outside=False):
     content = hit.get("content") or ""
-    if len(content) > MAX_BODY_CHARS:
+    limit = positive_setting("RETRIEVAL_RERANK_BODY_CHARS", MAX_BODY_CHARS, 120, MAX_BODY_CHARS)
+    if len(content) > limit:
         separator = "\n…\n"
-        head_chars = 450
-        tail_chars = MAX_BODY_CHARS - head_chars - len(separator)
+        head_chars = limit * 3 // 4
+        tail_chars = limit - head_chars - len(separator)
         content = content[:head_chars] + separator + content[-tail_chars:]
     item = {
         "chunk_id": hit["chunk_id"],

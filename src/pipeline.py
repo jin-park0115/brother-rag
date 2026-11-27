@@ -5,8 +5,10 @@ import time
 from itertools import chain, zip_longest
 
 from src import cache
+from src.day9_lookup import lookup
+from src.day9_local_rerank import rerank_local
 from src.generate import CFG, NOT_FOUND, SYSTEM, answer_settings, generate
-from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, rerank, system_prompt as rerank_system_prompt
+from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, api_pool_size, rerank, system_prompt as rerank_system_prompt
 from src.query_rewrite import rewrite, rewrite_setting
 from src.retriever import retrieve
 
@@ -62,12 +64,13 @@ def interleave(candidates):
     return out
 
 
-def rerank_pool(candidates, row=None):
+def rerank_pool(candidates, row=None, limit=POOL_SIZE):
     """리랭킹 후보 POOL_SIZE개. 같은 제품군 보조 후보(outside_target, retriever RETRIEVAL_SIBLING_K)는
     interleave 뒤로 밀려 잘리지 않게 자리를 먼저 확보한다. 사양표 행(row)은 따로 1칸이라 후보에서 뺀다."""
     outside = [hit for hit in candidates if hit.get("outside_target")]
     own = [hit for hit in candidates if not hit.get("outside_target")]
-    pool = interleave(own)[:POOL_SIZE - len(outside)] + outside
+    outside = outside[:max(0, limit - GENERAL_SLOTS)] if limit != POOL_SIZE else outside
+    pool = interleave(own)[:limit - len(outside)] + outside
     return [hit for hit in pool if not row or hit["chunk_id"] != row["chunk_id"]]
 
 
@@ -77,6 +80,11 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         mode == "hybrid" and slots == "1" and CFG["max_context_chunks"] == 5
         and rerank_setting() == "1"
     )
+    direct_hit = lookup(question) if rerank_enabled else None
+    if direct_hit is not None:
+        rerank_enabled = False
+    local_enabled = rerank_enabled and os.getenv("RETRIEVAL_LOCAL_RERANK") == "1"
+    pool_size = 30 if local_enabled else api_pool_size()
     # 질의 재작성: 리랭킹 후보를 모을 때만. 실패하면 재작성 없이 기존 검색 (답변은 막지 않음)
     rewrite_debug, rewrite_usage, extra_queries = None, {}, None
     if rerank_enabled and rewrite_setting() == "1" and question.strip():
@@ -84,7 +92,12 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         extra_queries, rewrite_usage, reason = rewrite(question)
         rewrite_debug = {"queries": extra_queries, "fallback_reason": reason,
                          "latency_ms": round((time.perf_counter() - started) * 1000)}
-    r = retrieve(question, mode=mode, top_k=POOL_SIZE if rerank_enabled else 5, extra_queries=extra_queries)
+    if direct_hit is not None:
+        r = {"status": "retrieved", "candidates": [direct_hit],
+             "target_models": [direct_hit["target_model"]]}
+    else:
+        r = retrieve(question, mode=mode, top_k=pool_size if rerank_enabled else 5,
+                     extra_queries=extra_queries)
     candidates = r["candidates"]
     # Hybrid uses the same RRF pool at both depths. Keep the original per-model top 5 for fallback.
     hits = interleave([hit for hit in candidates if hit["rank"] <= 5] if rerank_enabled else candidates)
@@ -97,7 +110,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     evidence_links = os.getenv("RETRIEVAL_EVIDENCE_LINKS") if rerank_enabled else None
     reserved_row_id = None
     out = None
-    if mode == "hybrid" and slots in ("1", "2") and r["status"] == "retrieved":
+    if direct_hit is None and mode == "hybrid" and slots in ("1", "2") and r["status"] == "retrieved":
         try:
             from src.table_row_slots import apply_table_slots, combine_slots, find_table_hits
             if rerank_enabled:
@@ -112,7 +125,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
             if rerank_enabled:
                 row = next((hit for hit in table_hits if hit.get("chunk_id")), None)
                 reserved_row_id = row["chunk_id"] if row else None
-                pool = rerank_pool(candidates, row)
+                pool = rerank_pool(candidates, row, pool_size)
                 candidate_ids = [hit["chunk_id"] for hit in pool]
                 rerank_debug = {
                     "candidate_ids": candidate_ids,
@@ -125,7 +138,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                     rerank_debug["fallback_reason"] = "no_table_row" if row is None else "too_few_candidates"
                 else:
                     version = row.get("data_version")
-                    if version and not evidence_links:
+                    if version and not evidence_links and not local_enabled:
                         rerank_cache_key = cache.key(
                             question, candidate_ids + [row["chunk_id"]], GEN_MODEL,
                             SYSTEM + "\n" + rerank_system_prompt(pool),
@@ -144,7 +157,20 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                                 out = None
                     if out is None:
                         started = time.perf_counter()
-                        selected, rerank_usage, reason = rerank(question, pool)
+                        selected = None
+                        if local_enabled:
+                            selected, local_error = rerank_local(question, pool, GENERAL_SLOTS)
+                            rerank_debug["backend"] = "local"
+                            if local_error:
+                                rerank_debug["local_fallback_reason"] = local_error
+                                pool = rerank_pool(candidates, row, api_pool_size())
+                                rerank_debug["api_fallback_ids"] = [hit["chunk_id"] for hit in pool]
+                        if selected is None:
+                            selected, rerank_usage, reason = rerank(question, pool)
+                            if local_enabled:
+                                rerank_debug["backend"] = "api_fallback"
+                        else:
+                            reason = None
                         rerank_debug["latency_ms"] = round((time.perf_counter() - started) * 1000)
                         rerank_debug["fallback_reason"] = reason
                         if selected is None:
@@ -176,6 +202,8 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     debug = {"retrieval_status": r["status"], "reason": r.get("reason"), "target_models": r.get("target_models"),
              "sibling_error": r.get("sibling_error"),
              "candidates": [[h.get("chunk_id"), h.get("source_pdf_page"), round(float(h.get("score", 0)), 4)] for h in hits]}
+    if direct_hit is not None:
+        debug["spec_lookup"] = {"chunk_id": direct_hit["chunk_id"], "rerank_skipped": True}
     if slots in ("1", "2") and mode == "hybrid":
         debug["table_slots_requested"] = int(slots)
         debug["table_slots_fallback_error"] = table_slot_error
@@ -209,6 +237,8 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
 
     if rerank_enabled:
         k = rerank_cache_key
+    elif direct_hit is not None:
+        k = None
     else:
         k = cache.key(question, [h.get("chunk_id") for h in hits], GEN_MODEL, SYSTEM, settings + [cache_settings()])
         out = cache.get(k)
