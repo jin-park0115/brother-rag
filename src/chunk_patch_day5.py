@@ -1,0 +1,70 @@
+"""9차(Day-5) 예주 ① 청크 수정 — chunks_8004.jsonl에 그림 정보 보완을 적용해 새 파일로 저장.
+
+실행: python src/chunk_patch_day5.py
+  입력: data/processed/chunks_8004.jsonl (8차 제출판 청크, 2,359개)
+  출력: data/processed/chunks_8004_a5.jsonl (같은 개수, 아래 청크만 내용 변경)
+
+모든 보완 문구는 PDF 쪽 이미지를 보고 옮긴 것 (PDF 텍스트 층에 없거나 기호만 있음).
+- C-F01: 잉크젯 p206 외선·내선 전화 그림 범례 (텍스트 층에는 "3 1 2" 숫자만 있음) + 같은 그림 레이저 p238
+- 잉크젯 p177 수신 모드 선택 흐름도 (흐름도 전체가 이미지)
+- ST28: 레이저 p623 크기 기호 뜻 (* 너비, ** 높이, *** 깊이) — 표 쪽 조각에도 '높이'가 검색되게
+- C-F03: 잉크젯 p26 그림 설명의 '외부 측면' → '외부' (본문은 '제품 외부'만 씀. '측면'은 근거 없는 해석)
+"""
+import hashlib
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "data/processed/chunks_8004.jsonl"
+OUT = ROOT / "data/processed/chunks_8004_a5.jsonl"
+
+SIZE_NOTE = ("\n크기 기호 뜻(623쪽 그림 기준): * = 너비(정면 그림 아래 가로), ** = 높이(정면 그림 옆 세로), "
+             "*** = 깊이(측면 그림 아래 가로). 단위: mm")
+
+APPEND = {
+    "MAN-INKJET-CVT830#p206#01": "\n그림 범례: 1 내선 전화 / 2 외선 전화 / 3 보호용 캡",
+    "MAN-LASER-CVL2508#p238#01": "\n그림 범례: 1 내선 전화 / 2 외선 전화 / 3 보호 캡",
+    "MAN-INKJET-CVT830#p177#01": (
+        "\n수신 모드 선택 다이어그램: (1) 기기의 전화 기능(사용 가능한 경우)을 사용하시겠습니까? 아니면 기기와 같은 회선에 "
+        "연결된 외선 전화나 외부 자동 응답기를 사용하시겠습니까? 아니요 → 팩스만 / 예 → (2). "
+        "(2) 외부 자동 응답기의 음성 메시지 기능을 사용하고 계십니까? 예 → 외부 TAD / 아니요 → (3). "
+        "(3) 팩스 및 전화 호출에 자동으로 응답하시겠습니까? 예 → 팩스/전화 / 아니요 → 수동"),
+    "MAN-LASER-CVL2508#p623#01": SIZE_NOTE,
+    "MAN-LASER-CVL2508#p623#02": SIZE_NOTE,
+}
+REPLACE = {
+    "MAN-INKJET-CVT830#p26#g01": ("USB 포트가 제품 외부 측면에 있음", "USB 포트가 제품 외부에 있음"),
+}
+
+
+def main():
+    # 바뀌지 않은 줄은 원문 바이트 그대로 둔다 (줄바꿈 LF 유지 — Windows write_text의 CRLF 변환 방지)
+    lines = [l for l in SRC.read_bytes().decode("utf-8").split("\n") if l.strip()]
+    rows = [json.loads(l) for l in lines]
+    ids = {r["chunk_id"] for r in rows}
+    missing = (set(APPEND) | set(REPLACE)) - ids
+    assert not missing, f"대상 청크 없음: {missing}"
+    changed = []
+    for i, r in enumerate(rows):
+        cid = r["chunk_id"]
+        if cid not in APPEND and cid not in REPLACE:
+            continue
+        if cid in APPEND:
+            assert APPEND[cid].strip() not in r["content"], f"이미 적용됨: {cid}"
+            r["content"] += APPEND[cid]
+        if cid in REPLACE:
+            old, new = REPLACE[cid]
+            assert r["content"].count(old) == 1, f"바꿀 문구가 1번이 아님: {cid}"
+            r["content"] = r["content"].replace(old, new)
+        lines[i] = json.dumps(r, ensure_ascii=False)
+        changed.append(cid)
+    assert len(changed) == len(APPEND) + len(REPLACE) and len(rows) == len(ids)
+    OUT.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    sha = hashlib.sha256(OUT.read_bytes()).hexdigest()
+    print(f"{len(rows)} chunks, {len(changed)} changed → {OUT.relative_to(ROOT)} sha256 {sha}")
+    for cid in changed:
+        print("  -", cid)
+
+
+if __name__ == "__main__":
+    main()
