@@ -177,7 +177,7 @@ def procedure_hit(query, candidates, model, source, seen):
         return None
     query_terms = procedure_terms(query)
     ranked = {}
-    for hit in candidates[:5]:
+    for hit in candidates[:20]:
         if hit.get("outside_target") or hit["chunk_id"] not in anchors:
             continue
         anchor, key = anchors[hit["chunk_id"]]
