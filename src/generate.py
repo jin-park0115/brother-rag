@@ -137,9 +137,22 @@ def answered_segment(answer):
     return False
 
 
+def answered_rest(answer):
+    """부분 답변(10차): 첫 문장이 '없음'이어도 뒤 문장에 근거 인용 [n]이나 근거로 확인된 미지원 답이 있으면 True.
+    9차 공식·모의고사에서 LLM 이 abstained=false 로 근거까지 달아 답했는데 첫 문장 때문에 후처리가 거절로 바꾼 사례."""
+    parts = re.split(r"(?<=[.!?])\s+", answer.strip(), maxsplit=1)
+    rest = parts[1] if len(parts) > 1 else ""
+    return bool(re.search(r"\[\d+\]", rest) or _NEGATIVE_ANSWER.search(rest))
+
+
+def partial_rule():
+    return os.getenv("ABSTAIN_PARTIAL_RULE", "1") == "1"   # 끄려면 ABSTAIN_PARTIAL_RULE=0
+
+
 def decide_abstained(parsed, answer):
     """거절 여부와 거절이 어디서 정해졌는지 (로그용).
-    source: llm(LLM 이 true) / empty(답 비어 있음) / postprocess(첫 문장 '없음') / segment_override(C2 로 답변 유지) / None"""
+    source: llm(LLM 이 true) / empty(답 비어 있음) / postprocess(첫 문장 '없음') / segment_override(C2 로 답변 유지)
+    / partial_override(LLM 은 답했고 뒤 문장에 근거 있음) / None"""
     # "false" 문자열을 bool()로 바꾸면 True가 되는 실수 방지 — 명시적 true만 거부로 본다
     llm_flag = parsed.get("abstained") in (True, "true", "True")
     rule_flag = bool(answer) and says_not_found(answer)
@@ -147,6 +160,8 @@ def decide_abstained(parsed, answer):
         return True, {"llm_abstained": llm_flag, "abstain_source": "empty"}
     if (llm_flag or rule_flag) and segment_rule() and answered_segment(answer):
         return False, {"llm_abstained": llm_flag, "abstain_source": "segment_override"}
+    if rule_flag and not llm_flag and partial_rule() and answered_rest(answer):
+        return False, {"llm_abstained": llm_flag, "abstain_source": "partial_override"}
     source = "llm" if llm_flag else ("postprocess" if rule_flag else None)
     return llm_flag or rule_flag, {"llm_abstained": llm_flag, "abstain_source": source}
 
