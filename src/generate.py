@@ -205,9 +205,9 @@ def to_response(parsed, hits, info=None):
     }
 
 
-def generate(question, hits, llm=None):
+def generate(question, hits, llm=None, limit=None):
     llm = llm or CFG["default_llm"]
-    hits = list(hits)[: CFG["max_context_chunks"]]
+    hits = list(hits)[: limit or CFG["max_context_chunks"]]
     meta = {"llm": llm, "prompt_version": CFG["prompt_version"], "input_tokens": 0, "output_tokens": 0}
     if not hits:  # 근거가 없으면 LLM 호출 없이 거부
         return {**to_response({"abstained": True}, hits), "meta": {**meta, "latency_ms": 0}}

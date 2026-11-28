@@ -31,6 +31,13 @@ def rerank_setting():
     return os.getenv("RETRIEVAL_RERANK", DEFAULT_RERANK)
 
 
+def long_question(question):
+    """긴(진단형) 질문: 분해 검색을 켜고 근거 칸을 늘린다. 공식 문항 평균 148자, 자체 평가셋 36~65자 → 긴 질문에서 근거가 5칸을 넘침.
+    RETRIEVAL_LONG_Q_CHARS=0(기본)이면 꺼짐 — 비교 뒤 켠다."""
+    limit = int(os.getenv("RETRIEVAL_LONG_Q_CHARS", "0") or 0)
+    return limit > 0 and len(question.strip()) >= limit
+
+
 def cache_settings():
     """답변 캐시 키에 넣을 검색 설정. chunk_id가 같아도 색인 내용(data_version)·슬롯·리랭킹 등 검색 설정이 바뀌면
     옛 답을 쓰지 않는다 (11/24 3차 전환 때 v1.8 답이 v1.9 서버에서 재사용된 사고)."""
@@ -89,9 +96,12 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     # 9차 제출 설정 = 코드 기본값 (환경 변수 없이 띄워도 6단계 평가와 같게): BGE 로컬 리랭크, 후보 20
     local_enabled = rerank_enabled and os.getenv("RETRIEVAL_LOCAL_RERANK", "1") == "1"
     pool_size = positive_setting("RETRIEVAL_LOCAL_RERANK_POOL_SIZE", 20, GENERAL_SLOTS + 1, 30) if local_enabled else api_pool_size()
+    long_q = rerank_enabled and local_enabled and long_question(question)
+    general_slots = int(os.getenv("RETRIEVAL_LONG_GENERAL_SLOTS", "6")) if long_q else GENERAL_SLOTS
+    context_limit = general_slots + 1 if long_q else CFG["max_context_chunks"]
     # 질의 재작성: 리랭킹 후보를 모을 때만. 실패하면 재작성 없이 기존 검색 (답변은 막지 않음)
     rewrite_debug, rewrite_usage, extra_queries = None, {}, None
-    if rerank_enabled and rewrite_setting() == "1" and question.strip():
+    if rerank_enabled and (rewrite_setting() == "1" or long_q) and question.strip():
         started = time.perf_counter()
         extra_queries, rewrite_usage, reason = rewrite(question)
         rewrite_debug = {"queries": extra_queries, "fallback_reason": reason,
@@ -163,7 +173,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                         started = time.perf_counter()
                         selected = None
                         if local_enabled:
-                            selected, local_error = rerank_local(question, pool, GENERAL_SLOTS)
+                            selected, local_error = rerank_local(question, pool, general_slots)
                             rerank_debug["backend"] = "local"
                             if local_error:
                                 rerank_debug["local_fallback_reason"] = local_error
@@ -197,7 +207,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         try:
             chunks = Path(__file__).resolve().parents[1] / "data/processed/chunks.jsonl"
             hits, link_debug = expand(
-                question, hits, r.get("target_models") or [], CFG["max_context_chunks"],
+                question, hits, r.get("target_models") or [], context_limit,
                 load_index(str(chunks), evidence_links), reserved_row_id,
             )
         except (OSError, ValueError, KeyError, TypeError):
@@ -230,6 +240,8 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         debug["evidence_link"] = link_debug
     debug["menu_selection"] = menu_debug
     debug["menu_selection_before_ids"] = menu_before
+    if long_q:
+        debug["long_question"] = {"chars": len(question.strip()), "context_limit": context_limit}
     if rewrite_debug is not None:
         debug["rewrite"] = rewrite_debug
     if with_hits:  # Streamlit 화면에서 후보 원문까지 보여줄 때만 (로그엔 안 넣음)
@@ -254,7 +266,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     if out is not None:
         out["usage"] = usage(rewrite_usage, cache_hit=True)  # 답변 생성은 캐시, 재작성 호출 토큰만
     else:
-        out = generate(question, hits, llm=CFG["default_llm"])
+        out = generate(question, hits, llm=CFG["default_llm"], limit=context_limit)
         meta = out.pop("meta", None) or {}
         if meta.get("abstain"):  # LLM 원래 abstained + 거절이 정해진 단계 (캐시 적중 응답에는 없음)
             debug["abstain"] = meta.pop("abstain")
