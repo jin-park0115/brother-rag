@@ -51,6 +51,18 @@ async def _prewarm_table_rows_at_startup():
 
 
 @app.on_event("startup")
+async def _prewarm_supplemental_index():
+    if os.getenv("RETRIEVAL_SUPPLEMENT") not in {"heading", "neighbor", "combined"}:
+        return
+    try:
+        from src.expanded_retrieval import index
+        await run_in_threadpool(index)
+        log.info("supplemental_index=ready")
+    except (OSError, ValueError, KeyError):
+        log.exception("supplemental_index=failed")
+
+
+@app.on_event("startup")
 def warm_up():
     """첫 요청 지연 제거: BM25 색인(Kiwi 토큰화)·Chroma·임베딩 클라이언트를 서버 시작 때 미리 준비 (첫 응답 9~11초)."""
     try:

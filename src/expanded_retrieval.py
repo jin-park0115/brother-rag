@@ -20,7 +20,7 @@ def index():
     path = ROOT / os.getenv("CHUNKS_PATH", "data/processed/chunks.jsonl")
     with path.open(encoding="utf-8-sig") as stream:
         rows = [json.loads(line) for line in stream if line.strip()]
-    kiwi = Kiwi()
+    kiwi = Kiwi(num_workers=1)
     heading = [(row.get("title") or "") + " " + (row.get("section") or "").split(">")[-1] for row in rows]
     bodies = [row["content"] for row in rows]
     return rows, kiwi, BM25Okapi([_tokenize(text, kiwi) for text in heading]), BM25Okapi([
