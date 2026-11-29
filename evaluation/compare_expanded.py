@@ -35,6 +35,7 @@ def main():
     parser.add_argument("--env-file", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=7)
     parser.add_argument("--official-md", type=Path, help="Replay attached question lines without including archived answers or rubric")
+    parser.add_argument("--questions", type=Path, default=ROOT / "evaluation/expanded_mock.jsonl")
     args = parser.parse_args()
     load_dotenv(args.env_file)
     if not os.getenv("OPENAI_API_KEY"):
@@ -55,7 +56,7 @@ def main():
             raise ValueError("No question headings found in the attached Markdown")
         cases = [{"id":f"MD-{i:03}", "question":q} for i,q in enumerate(questions,1)]
     else:
-        cases = [json.loads(line) for line in (ROOT / "evaluation/expanded_mock.jsonl").read_text(encoding="utf8").splitlines()]
+        cases = [json.loads(line) for line in args.questions.read_text(encoding="utf8").splitlines()]
         cases = [q for q in cases if q["split"] == args.split]
 
     def invoke(task):

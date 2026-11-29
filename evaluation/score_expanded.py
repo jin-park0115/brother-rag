@@ -28,7 +28,8 @@ def includes(text, alternative):
     if re.fullmatch(r"\d+(?:\.\d+)?", alternative):
         return alternative in tokens(text)
     compact = lambda value: re.sub(r"[^\w]", "", normalize(value))
-    return compact(alternative) in compact(text)
+    phrase = compact(alternative)
+    return phrase in compact(text) if phrase else normalize(alternative) in normalize(text)
 
 
 def grade(case, row):
@@ -66,8 +67,9 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory",type=Path)
     parser.add_argument("--details",action="store_true")
+    parser.add_argument("--questions", type=Path, default=ROOT / "evaluation/expanded_mock.jsonl")
     args=parser.parse_args()
-    cases={row["id"]:row for row in rows(ROOT/"evaluation/expanded_mock.jsonl")}
+    cases={row["id"]:row for row in rows(args.questions)}
     for path in sorted(args.directory.glob("*.jsonl")):
         if path.name.endswith(".server.jsonl"):
             continue

@@ -21,6 +21,8 @@ class ExpandedAccuracyTests(unittest.TestCase):
         self.assertTrue(includes("3,000페이지, 8.50초, TN2560XL, A4", "8.5"))
         self.assertFalse(includes("DCP-L2605DW, A4, 34ppm", "4"))
         self.assertFalse(includes("25.6초", "6"))
+        self.assertFalse(includes("메뉴를 누릅니다.", "▲"))
+        self.assertTrue(includes("[▲]를 누릅니다.", "▲"))
 
     def test_answer_and_evidence_are_scored_separately(self):
         case = {"facts":[["80"]], "category":"spec", "evidence":[["BRO-INKJET-T830",7]], "unanswerable":False}
