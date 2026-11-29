@@ -9,7 +9,7 @@ from src.generate import _client
 POOL_SIZE = int(os.getenv('RETRIEVAL_RERANK_POOL_MAX', '40'))
 GENERAL_SLOTS = 4
 MODEL = "gpt-6-luna"
-TIMEOUT_S = 10.0
+TIMEOUT_S = float(os.getenv("RETRIEVAL_RERANK_TIMEOUT_S", "25"))
 MAX_BODY_CHARS = int(os.getenv('RETRIEVAL_RERANK_BODY_MAX', '1200'))
 LOGGER = logging.getLogger(__name__)
 PROMPT = """Brother 프린터 설명서 검색 결과를 정렬한다.
@@ -67,7 +67,7 @@ def _candidate(hit, with_outside=False):
     return item
 
 
-def rerank(question, candidates, slots=GENERAL_SLOTS):
+def _rerank_once(question, candidates, slots=GENERAL_SLOTS):
     """Return (chosen hits, actual usage, fallback reason). slots = 고를 일반 근거 수 (기본 4)."""
     with_outside = any(hit.get("outside_target") for hit in candidates)
     try:
@@ -116,3 +116,13 @@ def rerank(question, candidates, slots=GENERAL_SLOTS):
             break
         selected_ids.setdefault(cid, None)
     return [by_id[cid] for cid in list(selected_ids)[:slots]], tokens, None
+
+
+def rerank(question, candidates, slots=GENERAL_SLOTS):
+    """FINAL: 리랭크 실패(타임아웃·잘못된 ID) 시 1회 재시도. 둘 다 실패하면 Hybrid 순서로 복귀(기존 동작)."""
+    selected, tokens, reason = _rerank_once(question, candidates, slots)
+    if selected is None and os.getenv("RETRIEVAL_RERANK_RETRY", "1") == "1":
+        selected, t2, reason2 = _rerank_once(question, candidates, slots)
+        tokens = {k: (tokens or {}).get(k, 0) + (t2 or {}).get(k, 0) for k in set(tokens or {}) | set(t2 or {})}
+        reason = reason2 if selected is None else None
+    return selected, tokens, reason
