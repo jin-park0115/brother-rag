@@ -3,6 +3,8 @@
 generate(question, hits, llm=None) -> 규격 v1 응답 dict (+ 측정용 meta)
 hits 는 B의 retrieve() candidates (docs/interfaces.md). LLM은 hits 안의 내용만 근거로 쓴다.
 """
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 import json
 import os
 import re
@@ -285,14 +287,45 @@ def generate(question, hits, llm=None, limit=None, timeout=None):
     if os.getenv("ANSWER_REASONING"):
         options["reasoning_effort"] = os.environ["ANSWER_REASONING"]
 
+    tokens_lock = Lock()
+
     def completion(api, history):
         response = api.chat.completions.create(messages=history, **options)
-        meta["input_tokens"] += getattr(response.usage, "prompt_tokens", 0) or 0
-        meta["output_tokens"] += getattr(response.usage, "completion_tokens", 0) or 0
+        with tokens_lock:
+            meta["input_tokens"] += getattr(response.usage, "prompt_tokens", 0) or 0
+            meta["output_tokens"] += getattr(response.usage, "completion_tokens", 0) or 0
         return _parse(response.choices[0].message.content)
 
     budget = min(CFG["timeout_s"], timeout) if timeout is not None else CFG["timeout_s"]
-    draft = completion(client.with_options(timeout=budget), messages)
+    strategy = os.getenv("ANSWER_STRATEGY", "single")
+    checklist = ("질문을 독립된 소질문으로 먼저 나누고 내부 점검표를 작성하세요. 수치마다 모델·조건·단위·PDF "
+                 "근거 번호를 연결하고 모든 소질문에 답하세요. 표의 빈 값과 다음 행·각주를 확인하세요. "
+                 "텍스트가 근거에 있어도 모델이나 모드가 다르면 적용하지 마세요.")
+    if strategy in {"checklist", "ensemble"}:
+        messages[0]["content"] += "\n" + checklist
+    if strategy == "ensemble":
+        alternatives = messages + [{"role":"user","content":"직접 답하기 전에 각 모델과 출처를 반대로도 대조하고, 질문의 각 요구사항별 인용을 먼저 확인하세요."}]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            second = pool.submit(completion, client.with_options(timeout=min(13, budget)), alternatives)
+            draft = completion(client.with_options(timeout=min(17, budget)), messages)
+            try:
+                rival = second.result()
+            except Exception:
+                rival = {}
+        remaining = min(15.0, budget - (time.perf_counter() - t0))
+        if rival.get("answer") and remaining > 2:
+            reconciliation = ("두 후보를 원문 근거에 다시 대조하고 더 완전한 답을 작성하세요. 같은 숫자라도 "
+                              "모델과 행이 일치해야 합니다. 정확하지 않은 후보 주장은 버리고, 부분 답변은 보존하세요. "
+                              "직접 사용한 근거 번호만 적고 같은 JSON 형식을 유지하세요.\n" +
+                              json.dumps([draft, rival], ensure_ascii=False))
+            try:
+                merged = completion(client.with_options(timeout=remaining), messages + [{"role":"user","content":reconciliation}])
+            except Exception:
+                merged = {}
+            if merged.get("answer") and (merged.get("citations") or merged.get("abstained") is True):
+                draft = merged
+    else:
+        draft = completion(client.with_options(timeout=budget), messages)
     info = {}
     out = to_response(draft, hits, info)
     needs_repair = info["abstain_source"] in {"empty", "missing_citation"}

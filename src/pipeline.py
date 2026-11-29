@@ -243,6 +243,15 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         return {"answer": NOT_FOUND, "evidence": [], "abstained": True, "retrieved_chunk_ids": [],
                 "usage": usage(rewrite_usage), "status": status, "debug": debug}
 
+    supplemental = os.getenv("RETRIEVAL_SUPPLEMENT")
+    if supplemental in {"heading", "neighbor", "combined"}:
+        try:
+            from src.expanded_retrieval import supplement
+            hits = supplement(question, hits, r.get("target_models") or [], supplemental)
+            context_limit = len(hits)
+        except (OSError, ValueError, KeyError) as exc:
+            debug["supplement_error"] = type(exc).__name__
+
     out = generate(question, hits, llm=CFG["default_llm"], limit=context_limit)
     meta = out.pop("meta", None) or {}
     if (mode == "hybrid" and out["abstained"] and not extra_queries
