@@ -38,7 +38,7 @@ assert check(c.post("/agent/invoke", json={"question": "x"}))["usage"]["cache_hi
 check(c.post("/agent/invoke", content=b"not json"))  # 깨진 요청도 200
 
 # pipeline 이 이상한 값을 줘도 규격으로 정리되는지
-server.answer_question = lambda q: {"answer": "", "evidence": [
+server.answer_question = lambda q: {"answer": "확인된 값", "evidence": [
     {"document_id": "MAN-LASER-CVL2508", "pdf_page": "622"},
     {"document_id": "brother_laser", "pdf_page": 1},
 ] + [{"document_id": "MAN-INKJET-CVT830", "pdf_page": i} for i in range(10)], "retrieved_chunk_ids": list(range(30))}

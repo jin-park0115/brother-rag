@@ -1,5 +1,7 @@
 """Hybrid retrieval: Vector + BM25 with Reciprocal Rank Fusion."""
 
+import logging
+
 from src.vector_search import vector_search
 from src.bm25_search import bm25_search
 
@@ -21,11 +23,15 @@ def hybrid_search(
 
     pool_size = max(top_k, candidate_k)
 
-    vector_results = vector_search(
-        question,
-        target_models=target_models,
-        top_k=pool_size,
-    )
+    try:
+        vector_results = vector_search(question, target_models=target_models, top_k=pool_size)
+    except Exception as exc:
+        # BM25 can still search the local Chroma collection when embedding calls fail.
+        lexical = bm25_search(question, target_models=target_models, top_k=top_k)
+        if not lexical:
+            raise
+        logging.getLogger(__name__).warning("Vector search unavailable: %s", type(exc).__name__)
+        return lexical
     bm25_results = bm25_search(
         question,
         target_models=target_models,

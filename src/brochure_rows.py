@@ -371,6 +371,8 @@ def build():
             models = [m for ms, _ in cells for m in ms]
             content = (f"[{NAME[doc]}({doc}) > {sec}] (브로슈어 {p}쪽 사양표 기준)\n" + "\n".join(lines) + related(item))
             out.append(base(doc, f"{doc}#p{p}#s{n:02d}", p, item, sec, content, dict.fromkeys(models), "spec_row", now))
+            if feet and FOOT_PAGE[doc] != p:
+                out[-1]["related_pdf_pages"] = [FOOT_PAGE[doc]]
     for doc, rows in PROMO.items():
         for n, (p, title, lines, models, feet, scope) in enumerate(rows, 1):
             body = "\n".join(lines) + "".join(f"\n조건(각주 {k}): {FOOT[doc][k]}" for k in feet)
@@ -393,7 +395,7 @@ def records(rows):
             sec = f"사양표 > {group} > {item}" if group != item else f"사양표 > {item}"
             split = [m.groups() for s in notes for part in s.split(" / ") if (m := COND.match(part.strip()))]
             if not split and (m := BW.match(" ".join(cells[0][1]))):   # "최대 X(흑백) 및 Y(컬러)" → 흑백/컬러 레코드
-                split = [("흑백", f"{m[1]}{m[2]}".strip()), ("컬러", f"{m[1]}{m[3]}".strip())]
+                split = [("흑백", f"{m[1] or ''}{m[2]}".strip()), ("컬러", f"{m[1] or ''}{m[3]}".strip())]
             for ms, vals in cells:
                 raw = " ".join(vals)
                 pairs = split if split and raw != NONE else [(None, raw)]

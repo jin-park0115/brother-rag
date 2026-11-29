@@ -4,11 +4,10 @@ import os
 import time
 from itertools import chain, zip_longest
 
-from src import cache
 from src.day9_lookup import lookup
 from src.day9_local_rerank import rerank_local
-from src.generate import CFG, NOT_FOUND, SYSTEM, answer_settings, generate
-from src.reranker import GENERAL_SLOTS, MODEL as RERANK_MODEL, POOL_SIZE, api_pool_size, positive_setting, rerank, system_prompt as rerank_system_prompt
+from src.generate import CFG, NOT_FOUND, to_response, generate
+from src.reranker import GENERAL_SLOTS, POOL_SIZE, api_pool_size, positive_setting, rerank
 from src.query_rewrite import rewrite, rewrite_setting
 from src.retriever import retrieve
 
@@ -43,18 +42,6 @@ def long_question(question):
     return limit > 0 and len(question.strip()) >= limit
 
 
-def cache_settings():
-    """답변 캐시 키에 넣을 검색 설정. chunk_id가 같아도 색인 내용(data_version)·슬롯·리랭킹 등 검색 설정이 바뀌면
-    옛 답을 쓰지 않는다 (11/24 3차 전환 때 v1.8 답이 v1.9 서버에서 재사용된 사고)."""
-    from src.vector_search import COLLECTION_NAME, _clients
-    try:
-        data_version = _clients()[1].metadata.get("data_version")
-    except Exception:  # 색인 메타를 못 읽어도 답변은 계속 (키에 None)
-        data_version = None
-    env = sorted((k, v) for k, v in os.environ.items() if k.startswith("RETRIEVAL_"))  # 리랭킹 등 앞으로 생길 스위치 포함
-    return [COLLECTION_NAME, data_version, table_slots(), rerank_setting(), rewrite_setting(), env]
-
-
 UNSUPPORTED ="질문하신 모델은 이번 지원 대상 10개 모델(잉크젯 DCP-T530DW/T730DW/T830DW/T835DW, MFC-T930DW, 레이저 HL-L2464DW, DCP-L2605DW/L2640DW, MFC-L2805DW/L2885DW)에 포함되지 않아 설명서 근거로 답변할 수 없습니다."
 
 
@@ -84,12 +71,13 @@ def rerank_pool(candidates, row=None, limit=POOL_SIZE):
     interleave 뒤로 밀려 잘리지 않게 자리를 먼저 확보한다. 사양표 행(row)은 따로 1칸이라 후보에서 뺀다."""
     outside = [hit for hit in candidates if hit.get("outside_target")]
     own = [hit for hit in candidates if not hit.get("outside_target")]
-    outside = outside[:max(0, limit - GENERAL_SLOTS)] if limit != POOL_SIZE else outside
+    outside = outside[:max(0, limit - GENERAL_SLOTS)]
     pool = interleave(own)[:limit - len(outside)] + outside
     return [hit for hit in pool if not row or hit["chunk_id"] != row["chunk_id"]]
 
 
 def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False) -> dict:
+    started_at = time.monotonic()
     slots = table_slots()
     rerank_enabled = (
         mode == "hybrid" and slots == "1" and CFG["max_context_chunks"] == 5
@@ -97,7 +85,11 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     )
     direct_hit = lookup(question) if rerank_enabled else None
     if direct_hit is not None:
-        rerank_enabled = False
+        out = to_response({"answer": direct_hit["verified_answer"], "citations": [1]}, [direct_hit])
+        out.update(status="answered", usage=usage(), debug={"spec_lookup": direct_hit["chunk_id"]})
+        if with_hits:
+            out["debug"]["hits"] = [direct_hit]
+        return out
     # 9차 제출 설정 = 코드 기본값 (환경 변수 없이 띄워도 6단계 평가와 같게): BGE 로컬 리랭크, 후보 20
     local_enabled = rerank_enabled and os.getenv("RETRIEVAL_LOCAL_RERANK", "1") == "1"
     pool_size = positive_setting("RETRIEVAL_LOCAL_RERANK_POOL_SIZE", 20, GENERAL_SLOTS + 1, 30) if local_enabled else api_pool_size()
@@ -111,25 +103,18 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         extra_queries, rewrite_usage, reason = rewrite(question)
         rewrite_debug = {"queries": extra_queries, "fallback_reason": reason,
                          "latency_ms": round((time.perf_counter() - started) * 1000)}
-    if direct_hit is not None:
-        r = {"status": "retrieved", "candidates": [direct_hit],
-             "target_models": [direct_hit["target_model"]]}
-    else:
-        r = retrieve(question, mode=mode, top_k=pool_size if rerank_enabled else 5,
-                     extra_queries=extra_queries)
+    r = retrieve(question, mode=mode, top_k=pool_size if rerank_enabled else 5,
+                 extra_queries=extra_queries)
     candidates = r["candidates"]
     # Hybrid uses the same RRF pool at both depths. Keep the original per-model top 5 for fallback.
     hits = interleave([hit for hit in candidates if hit["rank"] <= 5] if rerank_enabled else candidates)
-    settings = [CFG["max_context_chunks"], CFG["llms"][CFG["default_llm"]].get("temperature", CFG["temperature"]), "menu-selection-v1"]
-    settings += answer_settings()  # Preserve C refusal switches in the B cache identity.
+    table_hits = []
     table_slot_error = None
     rerank_debug = None
     rerank_usage = {}
-    rerank_cache_key = None
     evidence_links = os.getenv("RETRIEVAL_EVIDENCE_LINKS", DEFAULT_EVIDENCE_LINKS) if rerank_enabled else None
     reserved_row_id = None
-    out = None
-    if direct_hit is None and mode == "hybrid" and slots in ("1", "2") and r["status"] == "retrieved":
+    if mode == "hybrid" and slots in ("1", "2") and r["status"] == "retrieved":
         try:
             from src.table_row_slots import apply_table_slots, combine_slots, find_table_hits
             if rerank_enabled:
@@ -140,6 +125,8 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         except Exception as exc:
             logging.getLogger(__name__).warning("Table-row retrieval failed; keeping Hybrid hits", exc_info=True)
             table_slot_error = type(exc).__name__
+            if rerank_enabled:
+                hits = interleave(candidates)[:context_limit]
         else:
             if rerank_enabled:
                 row = next((hit for hit in table_hits if hit.get("chunk_id")), None)
@@ -158,62 +145,36 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                     if general_slots != GENERAL_SLOTS:  # 칸을 늘린 설정이면 사양표 행이 없어도 Hybrid 순서로 칸 수를 맞춤
                         hits = pool[:context_limit] if row is None else pool[:general_slots] + [row]
                 else:
-                    version = row.get("data_version")
-                    if version and not evidence_links and not local_enabled:
-                        rerank_cache_key = cache.key(
-                            question, candidate_ids + [row["chunk_id"]], GEN_MODEL,
-                            SYSTEM + "\n" + rerank_system_prompt(pool),
-                            settings + [cache_settings(), version, RERANK_MODEL, "hybrid-4+1-rerank"],
-                        )
-                        out = cache.get(rerank_cache_key)
-                        if out is not None:
-                            cached_ids = out.get("retrieved_chunk_ids") or []
-                            by_id = {hit["chunk_id"]: hit for hit in pool + [row]}
-                            if (len(cached_ids) == 5 and cached_ids[-1] == row["chunk_id"]
-                                    and all(cid in by_id for cid in cached_ids)
-                                    and len(set(cached_ids)) == 5):
-                                hits = [by_id[cid] for cid in cached_ids]
-                                rerank_debug["cache_hit"] = True
-                            else:
-                                out = None
-                    if out is None:
-                        started = time.perf_counter()
-                        selected = None
-                        backend = os.getenv("RETRIEVAL_RERANK_BACKEND") or DEFAULT_RERANK_BACKEND
-                        if backend == "hybrid":  # 리랭크 없이 Hybrid 순서대로 칸 채움
-                            selected = pool[:general_slots]
-                            rerank_debug["backend"] = "hybrid"
-                        elif backend == "cascade":  # BGE(로컬, 토큰 0)로 후보를 N개로 줄인 뒤 API 리랭크가 고름 → 리랭크 입력 토큰 절감
-                            short, local_error = rerank_local(question, pool, int(os.getenv("RETRIEVAL_CASCADE_N", "8")))
-                            rerank_debug["backend"] = "cascade"
-                            selected, rerank_usage, reason = rerank(question, short or pool, general_slots)
-                        elif local_enabled and backend != "api":
-                            selected, local_error = rerank_local(question, pool, general_slots)
-                            rerank_debug["backend"] = "local"
-                            if local_error:
-                                rerank_debug["local_fallback_reason"] = local_error
-                                pool = rerank_pool(candidates, row, api_pool_size())
-                                rerank_debug["api_fallback_ids"] = [hit["chunk_id"] for hit in pool]
-                        if selected is None:
-                            selected, rerank_usage, reason = rerank(question, pool, general_slots)
-                            if local_enabled:
-                                rerank_debug["backend"] = "api_fallback"
-                        else:
-                            reason = None
-                        rerank_debug["latency_ms"] = round((time.perf_counter() - started) * 1000)
-                        rerank_debug["fallback_reason"] = reason
-                        if selected is None:
-                            rerank_cache_key = None
-                        else:
-                            hits = selected + [row]
+                    started = time.perf_counter()
+                    selected = None
+                    reason = None
+                    backend = os.getenv("RETRIEVAL_RERANK_BACKEND") or DEFAULT_RERANK_BACKEND
+                    if backend == "hybrid":  # 리랭크 없이 Hybrid 순서대로 칸 채움
+                        selected = pool[:general_slots]
+                        rerank_debug["backend"] = "hybrid"
+                    elif backend == "cascade":  # BGE(로컬, 토큰 0)로 후보를 N개로 줄인 뒤 API 리랭크가 고름 → 리랭크 입력 토큰 절감
+                        short, local_error = rerank_local(question, pool, int(os.getenv("RETRIEVAL_CASCADE_N", "8")))
+                        rerank_debug["backend"] = "cascade"
+                        selected, rerank_usage, reason = rerank(question, short or pool, general_slots)
+                    elif local_enabled and backend != "api":
+                        selected, local_error = rerank_local(question, pool, general_slots)
+                        rerank_debug["backend"] = "local"
+                        if local_error:
+                            rerank_debug["local_fallback_reason"] = local_error
+                            pool = rerank_pool(candidates, row, api_pool_size())
+                            rerank_debug["api_fallback_ids"] = [hit["chunk_id"] for hit in pool]
+                    if selected is None and backend != "cascade":
+                        selected, rerank_usage, reason = rerank(question, pool, general_slots)
+                        rerank_debug["backend"] = "api" if backend == "api" else "api_fallback"
+                    rerank_debug["latency_ms"] = round((time.perf_counter() - started) * 1000)
+                    rerank_debug["fallback_reason"] = reason
+                    if selected is not None:
+                        hits = selected + [row]
     menu_debug = []
     menu_before = [hit["chunk_id"] for hit in hits]
     if rerank_enabled and rerank_debug is not None and 'pool' in locals():
         from src.menu_selection import prefer_menu
         hits, menu_debug = prefer_menu(question, hits, pool, r.get("target_models") or [], reserved_row_id)
-        if menu_debug:
-            out = None
-            rerank_cache_key = None
     link_debug = None
     if evidence_links and r["status"] == "retrieved" and hits:
         from pathlib import Path
@@ -228,6 +189,11 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         except (OSError, ValueError, KeyError, TypeError):
             logging.getLogger(__name__).warning("Evidence links unavailable", exc_info=True)
             link_debug = {"error": "invalid_evidence_links"}
+    if rerank_enabled and not table_slot_error and len(r.get("target_models") or []) >= 2:
+        from src.table_row_slots import complete_comparison_rows
+        if table_hits:
+            hits = complete_comparison_rows(hits, r["target_models"])
+            context_limit = max(context_limit, len(hits))
     debug = {"retrieval_status": r["status"], "reason": r.get("reason"), "target_models": r.get("target_models"),
              "sibling_error": r.get("sibling_error"),
              "candidates": [[h.get("chunk_id"), h.get("source_pdf_page"), round(float(h.get("score", 0)), 4)] for h in hits]}
@@ -236,8 +202,6 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
             {"chunk_id": hit["chunk_id"], "kind": hit["search_augment"]}
             for hit in candidates if "search_augment" in hit
         ]
-    if direct_hit is not None:
-        debug["spec_lookup"] = {"chunk_id": direct_hit["chunk_id"], "rerank_skipped": True}
     if slots in ("1", "2") and mode == "hybrid":
         debug["table_slots_requested"] = int(slots)
         debug["table_slots_fallback_error"] = table_slot_error
@@ -265,31 +229,60 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     if r["status"] == "unsupported_model":
         return {"answer": UNSUPPORTED, "evidence": [], "abstained": True, "retrieved_chunk_ids": [],
                 "usage": usage(rewrite_usage), "status": "unsupported_model", "debug": debug}
+    if not hits and mode == "hybrid" and question.strip():
+        from src.bm25_search import bm25_search
+        try:
+            hits = bm25_search(question, target_models=r.get("target_models") or None, top_k=context_limit)
+        except Exception as exc:
+            debug["lexical_retry_error"] = type(exc).__name__
+        if hits:
+            debug["recovered_by"] = "bm25"
     if not hits:
         # 검색 시스템 오류와 "근거 없음"을 로그에서 구분 (응답은 둘 다 거부)
         status = "retrieval_error" if r["status"] == "retrieval_error" else "abstained"
         return {"answer": NOT_FOUND, "evidence": [], "abstained": True, "retrieved_chunk_ids": [],
                 "usage": usage(rewrite_usage), "status": status, "debug": debug}
 
-    if rerank_enabled:
-        k = rerank_cache_key
-    elif direct_hit is not None:
-        k = None
-    else:
-        k = cache.key(question, [h.get("chunk_id") for h in hits], GEN_MODEL, SYSTEM, settings + [cache_settings()])
-        out = cache.get(k)
-    if out is not None:
-        out["usage"] = usage(rewrite_usage, cache_hit=True)  # 답변 생성은 캐시, 재작성 호출 토큰만
-    else:
-        out = generate(question, hits, llm=CFG["default_llm"], limit=context_limit)
-        meta = out.pop("meta", None) or {}
-        if meta.get("abstain"):  # LLM 원래 abstained + 거절이 정해진 단계 (캐시 적중 응답에는 없음)
-            debug["abstain"] = meta.pop("abstain")
-        for field, tokens in chain(rerank_usage.items(), rewrite_usage.items()):
-            meta[field] = (meta.get(field) or 0) + tokens
-        out["usage"] = usage(meta)
-        if k is not None:
-            cache.put(k, {kk: v for kk, v in out.items() if kk != "usage"})
+    out = generate(question, hits, llm=CFG["default_llm"], limit=context_limit)
+    meta = out.pop("meta", None) or {}
+    if (mode == "hybrid" and out["abstained"] and not extra_queries
+            and time.monotonic() - started_at < 25 and os.getenv("RETRIEVAL_RETRY_ABSTAIN", "1") == "1"):
+        from src.bm25_search import bm25_search
+        queries, tokens, reason = rewrite(question)
+        for field, count in tokens.items():
+            meta[field] = (meta.get(field) or 0) + count
+        retry_hits = []
+        known = {hit["chunk_id"] for hit in hits}
+        try:
+            for query in queries:
+                for hit in bm25_search(query, target_models=r.get("target_models") or None, top_k=3):
+                    if hit["chunk_id"] not in known:
+                        known.add(hit["chunk_id"])
+                        retry_hits.append(hit)
+        except Exception as exc:
+            reason = type(exc).__name__
+        debug["abstain_retry"] = {"queries": queries, "reason": reason,
+                                  "new_ids": [hit["chunk_id"] for hit in retry_hits]}
+        remaining = 46 - (time.monotonic() - started_at)
+        if retry_hits and remaining > 4:
+            combined = hits + retry_hits[:6]
+            try:
+                revised = generate(question, combined, llm=CFG["default_llm"], limit=len(combined), timeout=remaining)
+            except Exception as exc:
+                debug["abstain_retry"]["error"] = type(exc).__name__
+            else:
+                revised_meta = revised.pop("meta")
+                for field in ("input_tokens", "output_tokens"):
+                    meta[field] += revised_meta.get(field, 0)
+                out = revised
+                meta["abstain"] = revised_meta.get("abstain")
+                if with_hits:
+                    debug["hits"] = combined
+    if meta.get("abstain"):  # LLM 원래 abstained + 거절이 정해진 단계 (캐시 적중 응답에는 없음)
+        debug["abstain"] = meta.pop("abstain")
+    for field, tokens in chain(rerank_usage.items(), rewrite_usage.items()):
+        meta[field] = (meta.get(field) or 0) + tokens
+    out["usage"] = usage(meta)
     out["status"] = "abstained" if out["abstained"] else "answered"
     if r.get("unsupported_codes") and not out["abstained"]:  # 대상 외 모델이 섞인 질문 (#29 리뷰)
         out["answer"] = (f"참고: {', '.join(r['unsupported_codes'])}은(는) 지원 대상 10개 모델이 아니어서 답변에서 제외했습니다. "

@@ -109,7 +109,7 @@ class MenuSelectionTests(unittest.TestCase):
                   rerank=lambda *a:(f['final'][:-1],{},None),
                   usage=lambda *a,**kw:{},
                   generate=lambda q,hits,**kw:{'answer':'offline','abstained':False,'retrieved_chunk_ids':[h['chunk_id'] for h in hits]},
-                  time=types.SimpleNamespace(perf_counter=lambda:0))
+                  time=types.SimpleNamespace(perf_counter=lambda:0, monotonic=lambda:0))
         for h in f['pool']:
             h['rank'] = 1
         exec(compile(ast.Module(body=[fn],type_ignores=[]),'pipeline-offline','exec'),ns)

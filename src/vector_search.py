@@ -39,6 +39,12 @@ def _clients():
     return client, collection
 
 
+@functools.lru_cache(maxsize=1024)
+def query_embedding(model, query):
+    client, _ = _clients()
+    return tuple(client.embeddings.create(model=model, input=query).data[0].embedding)
+
+
 def vector_search(question, target_models, top_k=5):
     """지정된 모델에 적용되는 청크만 검색한다."""
     # target_models=None → 모델명 없는 질문: 모델 필터 없이 전체 검색
@@ -50,15 +56,8 @@ def vector_search(question, target_models, top_k=5):
     if not search_query:
         return []
 
-    client, collection = _clients()
-
-    # 질문 임베딩 생성
-    response = client.embeddings.create(
-        model=os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
-        input=search_query,
-    )
-
-    query_vector = response.data[0].embedding
+    _, collection = _clients()
+    query_vector = list(query_embedding(os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"), search_query))
 
     # 모델별 true/false 키가 있는 인덱스면 DB에서 바로 거른다 (#29 리뷰: 전체 1천여 개를 매번 받지 않게)
     # 옛 인덱스(샘플 등)는 키가 없어서 전부 받아 파이썬에서 거른다
@@ -98,6 +97,9 @@ def vector_search(question, target_models, top_k=5):
             "document_id": meta["document_id"],
             "chunk_id": chunk_id,
             "content": content,
+            "section": meta.get("section"),
+            "row_models": json.loads(meta.get("row_models") or "[]"),
+            "chunk_type": meta.get("chunk_type"),
             "applicable_models": applicable,
             "source_pdf_page": meta["source_pdf_page"],
             "printed_page": (

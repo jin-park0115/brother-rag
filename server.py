@@ -17,8 +17,9 @@ from fastapi.concurrency import run_in_threadpool
 from src.generate import NOT_FOUND as FALLBACK
 from src.pipeline import answer_question, usage as base_usage
 
-DOC_IDS = {"MAN-INKJET-CVT830", "MAN-LASER-CVL2508", "QSG-INKJET-CVT830", "QSG-LASER-CVL2480",  # 11/24부터 빠른 설정 가이드 2종
-           "BRO-INKJET-T830", "BRO-LASER-L2805"}  # 11/27(Day-5)부터 브로슈어 2종 — 빠지면 브로슈어 근거가 응답에서 걸러짐
+PDF_PAGES = {"MAN-INKJET-CVT830": 466, "MAN-LASER-CVL2508": 633,
+             "QSG-INKJET-CVT830": 7, "QSG-LASER-CVL2480": 2,
+             "BRO-INKJET-T830": 8, "BRO-LASER-L2805": 6}
 TIME_BUDGET_S = 50  # Runner 제한 60초 - 네트워크/터널 여유
 MAX_BYTES = 60_000  # 규격 64KB 이하
 
@@ -70,7 +71,7 @@ def _usage(u) -> dict:
     out = base_usage()  # 0 토큰 + 공식 모델명
     if isinstance(u, dict):
         for k in ("model", "embedding_model"):
-            if isinstance(u.get(k), str) and u[k]:
+            if isinstance(u.get(k), str) and 0 < len(u[k]) <= 128:
                 out[k] = u[k]
         for k in ("input_tokens", "output_tokens"):
             v = u.get(k)
@@ -82,30 +83,43 @@ def _usage(u) -> dict:
 
 def sanitize(raw: dict) -> dict:
     """pipeline 결과를 규격 v2에 맞게 정리. 형식 오류 = 0점이라 여기서 다 막는다."""
-    answer = str(raw.get("answer") or "").strip() or FALLBACK
+    answer = str(raw.get("answer") or "").strip()
+    abstained = not answer or raw.get("abstained") in (True, "true", "True")
+    answer = answer or FALLBACK
     evidence = []
+    seen = set()
     for e in raw.get("evidence") or []:
         doc = e.get("document_id") if isinstance(e, dict) else None
-        if doc not in DOC_IDS:
+        if not isinstance(doc, str) or doc not in PDF_PAGES:
             continue
         page = e.get("pdf_page")
-        if isinstance(page, str) and page.strip().isdigit():  # "622" → 622 (#26 리뷰: 문자열이면 페이지 점수를 잃음)
+        if isinstance(page, str) and len(page.strip()) <= 4 and page.strip().isdecimal():  # "622" → 622 (#26 리뷰: 문자열이면 페이지 점수를 잃음)
             page = int(page.strip())
+        if type(page) is not int or not 1 <= page <= PDF_PAGES[doc] or (doc, page) in seen:
+            continue
+        seen.add((doc, page))
         evidence.append({
             "document_id": doc,
-            "pdf_page": page if isinstance(page, int) and not isinstance(page, bool) and page >= 1 else None,
+            "pdf_page": page,
             "title": e.get("title") if isinstance(e.get("title"), str) else None,
             "section": e.get("section") if isinstance(e.get("section"), str) else None,
             "url": None,
         })
     out = {
         "answer": answer,
-        "evidence": evidence[:5],  # 앞 5개만 채점
-        "abstained": bool(raw.get("abstained", False)),
+        "evidence": [] if abstained else evidence[:5],  # 앞 5개만 채점
+        "abstained": abstained,
         "retrieved_chunk_ids": [str(c) for c in (raw.get("retrieved_chunk_ids") or [])][:20],
         "usage": _usage(raw.get("usage")),
     }
-    while len(json.dumps(out, ensure_ascii=False).encode()) > MAX_BYTES:
+    def oversized():
+        return len(json.dumps(out, ensure_ascii=False).encode()) > MAX_BYTES
+
+    if oversized():
+        for item in out["evidence"]:
+            item.update(title=None, section=None)
+        out["retrieved_chunk_ids"] = [cid[:256] for cid in out["retrieved_chunk_ids"]]
+    while oversized() and len(out["answer"]) > 1:
         out["answer"] = out["answer"][: len(out["answer"]) // 2]
     return out
 

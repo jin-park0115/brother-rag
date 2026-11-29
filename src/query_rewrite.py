@@ -6,6 +6,7 @@
 """
 import json
 import os
+import re
 
 from src.generate import _client
 
@@ -47,9 +48,16 @@ def rewrite(question):
         return [], tokens, "invalid_json"
     seen, out = {question.strip()}, []
     for q in queries if isinstance(queries, list) else []:
-        if isinstance(q, str) and q.strip() and q.strip() not in seen:
-            seen.add(q.strip())
-            out.append(q.strip()[:300])
+        if not isinstance(q, str):
+            continue
+        q = q.strip()
+        # Subqueries may omit unrelated clauses, but cannot invent a model or number.
+        literal = r"(?:[A-Z]{2,3}-)?[TL]\d{3,4}[A-Z]{0,3}|\d+(?:[.,]\d+)*"
+        if (not q or len(q) > 300 or q in seen
+                or set(re.findall(literal, q.upper())) - set(re.findall(literal, question.upper()))):
+            continue
+        seen.add(q)
+        out.append(q)
     return out[:MAX_QUERIES], tokens, (None if out else "empty")
 
 

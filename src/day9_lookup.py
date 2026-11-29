@@ -64,7 +64,7 @@ def load_records(records_file, rows_file):
 
 
 def lookup(question):
-    if os.getenv("RETRIEVAL_SPEC_LOOKUP") != "1":
+    if os.getenv("RETRIEVAL_SPEC_LOOKUP", "1") != "1":
         return None
 
     records_path = Path(os.getenv("RETRIEVAL_SPEC_LOOKUP_JSONL", "data/processed/brochure_records_c.jsonl"))
@@ -86,4 +86,7 @@ def lookup(question):
     fact = f"{record['model']} | {record['item']}{condition}: {record['value']}"
     notes = "\n".join(note["text"] for note in record["footnotes"] if note["text"])
     context = "\n".join(part for part in (fact, notes, row["content"]) if part)
-    return {**row, "content": context, "target_model": record["model"], "rank": 1}
+    answer = f"{record['model']} · {record['item']}{condition} — {record['value']}"
+    if notes:
+        answer += "\n" + notes
+    return {**row, "verified_answer": answer, "content": context, "target_model": record["model"], "rank": 1}

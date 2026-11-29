@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from src.vector_search import ROOT, _clients
+from src.vector_search import ROOT, _clients, query_embedding
 
 
 @functools.lru_cache(maxsize=1)
@@ -84,6 +84,38 @@ def _table_candidates(question_vec, models, rows, vectors, per_model_k=5):
     return interleave(result)
 
 
+def complete_comparison_rows(hits, models, max_extra=4):
+    """Add missing model rows of the very same specification and document."""
+    if len(set(models)) < 2:
+        return hits
+    rows, _ = _table_data()
+    sections = {}
+    seen = {hit["chunk_id"] for hit in hits}
+    for hit in hits:
+        row = rows.get(hit["chunk_id"])
+        if row and row.get("section") and row.get("row_models"):
+            key = (row["document_id"], row["section"])
+            sections.setdefault(key, set()).update(row["row_models"])
+    extra = []
+    for key, covered in sections.items():
+        missing = set(models) - covered
+        if not missing:
+            continue
+        for cid, row in rows.items():
+            if cid in seen or (row["document_id"], row.get("section")) != key:
+                continue
+            relevant = missing.intersection(row.get("row_models") or [])
+            if relevant:
+                extra.append(row)
+                seen.add(cid)
+                missing -= relevant
+            if len(extra) == max_extra:
+                return hits + extra
+            if not missing:
+                break
+    return hits + extra
+
+
 def combine_slots(hybrid_hits, table_hits, reserved=2):
     """Reserve 1 or 2 of the final 5 slots for table evidence.
 
@@ -135,13 +167,9 @@ def combine_slots(hybrid_hits, table_hits, reserved=2):
 def find_table_hits(question, models):
     """Search the existing table-row vectors with one query embedding."""
     rows, vectors = _table_data()
-    client, _ = _clients()
-    response = client.embeddings.create(
-        model=os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
-        input=question,  # match experiment: original question, not model-stripped
-    )
+    vector = query_embedding(os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"), question)
     return _table_candidates(
-        response.data[0].embedding, models or [], rows, vectors, per_model_k=5,
+        vector, models or [], rows, vectors, per_model_k=5,
     )
 
 

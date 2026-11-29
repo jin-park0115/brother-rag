@@ -24,8 +24,9 @@ assert r["retrieved_chunk_ids"] == ["MAN-LASER-CVL2508#p625#01", "MAN-LASER-CVL2
 # 1-1) (#27 리뷰) 문자열 번호 "2", "[1]"도 인정
 P = [{**HITS[0], "source_pdf_page": 61, "chunk_id": "a"}, {**HITS[1], "source_pdf_page": 459, "chunk_id": "b"}]
 assert [e["pdf_page"] for e in to_response({"answer": "a", "citations": ["2", "[1]"]}, P)["evidence"]] == [459, 61]
-# 1-2) (#27 리뷰) 답했는데 인용이 비면 검색 1위를 근거로
-assert [e["pdf_page"] for e in to_response({"answer": "a", "citations": []}, P)["evidence"]] == [61]
+# Uncited claims must not inherit the first search result as evidence.
+uncited = to_response({"answer": "a", "citations": []}, P)
+assert uncited["abstained"] and not uncited["evidence"]
 # 1-3) "false" 문자열은 거부가 아님
 assert to_response({"answer": "a", "citations": [1], "abstained": "false"}, P)["abstained"] is False
 # 1-4) (#27 리뷰) 인용한 청크의 각주 페이지(related_pdf_pages)는 직접 인용 뒤에 붙임
@@ -47,7 +48,7 @@ assert _parse('<think>음..</think>\n결과: {"answer": "b", "citations": [1]}')
 assert generate("가격은?", [])["abstained"] is True
 print("OK")
 
-if len(sys.argv) > 1:
+if __name__ == "__main__" and sys.argv[1:] and sys.argv[1] in ("openai", "ollama"):
     q = "MFC-L2805DW는 ADF 자동 양면 팩스 송신이 되나요?"
     print(json.dumps(generate(q, HITS, llm=sys.argv[1]), ensure_ascii=False, indent=2))
 

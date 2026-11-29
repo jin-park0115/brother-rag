@@ -121,6 +121,9 @@ def _context(hits):
         models = ", ".join(h.get("applicable_models") or []) or "명시 없음"
         related = h.get("related_pdf_pages") or []
         link = f" · 연결 페이지(각주·이어지는 표): {', '.join(map(str, related))}쪽" if related else ""
+        scoped = ", ".join(h.get("row_models") or [])
+        if scoped:
+            models = f"{models} (절 범위). 이 행 수치·지원 여부의 적용 모델: {scoped}"
         blocks.append(f"[{i}] 문서 {h.get('document_id')} · PDF {h.get('source_pdf_page')}쪽{link} · 적용 모델: {models}\n{h.get('content', '')}")
     return "\n\n".join(blocks)
 
@@ -131,7 +134,7 @@ def _parse(text):
     try:
         return json.loads(m.group(0)) if m else {}
     except json.JSONDecodeError:
-        return {"answer": text}
+        return {}
 
 
 def _num(n):
@@ -140,7 +143,7 @@ def _num(n):
         return None
     if isinstance(n, int):
         return n
-    if isinstance(n, str) and n.strip().strip("[]").isdigit():
+    if isinstance(n, str) and n.strip().strip("[]").isdecimal() and len(n.strip().strip("[]")) <= 3:
         return int(n.strip().strip("[]"))
     return None
 
@@ -227,15 +230,19 @@ def to_response(parsed, hits, info=None):
     """LLM 출력 → 규격 v2. 인용 번호를 실제 hit 의 document_id / source_pdf_page 로 바꾼다.
     info 에 dict 를 넘기면 거절 판단 기록(llm_abstained, abstain_source)을 채운다."""
     cited = []
-    for n in map(_num, parsed.get("citations") or []):
+    citations = parsed.get("citations") or []
+    if isinstance(citations, (str, int)):
+        citations = [citations]
+    for n in map(_num, citations if isinstance(citations, list) else []):
         if n is not None and 1 <= n <= len(hits) and hits[n - 1] not in cited:
             cited.append(hits[n - 1])
     answer = str(parsed.get("answer") or "").strip()
     abstained, why = decide_abstained(parsed, answer)
+    if not abstained and not cited:
+        answer, abstained = NOT_FOUND, True
+        why["abstain_source"] = "missing_citation"
     if info is not None:
         info.update(why)
-    if not abstained and not cited and hits:
-        cited = [hits[0]]  # 답했는데 인용이 비면 근거 점수 0 → 검색 1위로 채움 (#27 리뷰)
 
     evidence, seen = [], set()
     def add(doc, page, h):
@@ -257,7 +264,7 @@ def to_response(parsed, hits, info=None):
     }
 
 
-def generate(question, hits, llm=None, limit=None):
+def generate(question, hits, llm=None, limit=None, timeout=None):
     llm = llm or CFG["default_llm"]
     hits = list(hits)[: limit or CFG["max_context_chunks"]]
     meta = {"llm": llm, "prompt_version": CFG["prompt_version"], "input_tokens": 0, "output_tokens": 0}
@@ -267,17 +274,40 @@ def generate(question, hits, llm=None, limit=None):
     model = os.getenv("OPENAI_MODEL", c["model"]) if llm == "openai" else c["model"]
     temp = c.get("temperature", CFG["temperature"])  # 모델별로 null 이면 기본값 사용 (gpt-6-luna 는 0 불가)
     t0 = time.perf_counter()
-    r = client.chat.completions.create(
-        model=model,
-        **({"temperature": temp} if temp is not None else {}),
-        **({"reasoning_effort": os.getenv("ANSWER_REASONING")} if os.getenv("ANSWER_REASONING") else {}),
-        response_format={"type": "json_object"},
-        messages=[{"role": "system", "content": SYSTEM},
-                  {"role": "user", "content": f"[근거]\n{_context(hits)}\n\n[질문]\n{question}{c.get('user_suffix') or ''}"}],
-    )
-    meta.update(model=model, latency_ms=int((time.perf_counter() - t0) * 1000),
-                input_tokens=getattr(r.usage, "prompt_tokens", 0), output_tokens=getattr(r.usage, "completion_tokens", 0))
+    grounding = ("\n메뉴가 '○○ 기능이 있는 모델의 경우'로 한정되면 메뉴 존재만으로 질문 모델의 지원을 판정하지 않는다. "
+                 "지원 여부와 수치는 같은 기능의 사양표 행과 모델 목록을 먼저 확인한다. "
+                 "요구사항 각각을 모델·조건·수치·단위별로 확인하고, 문서별 결론이 필요하면 출처를 나눠 답한다.")
+    messages = [{"role": "system", "content": SYSTEM + grounding},
+                {"role": "user", "content": f"[근거]\n{_context(hits)}\n\n[질문]\n{question}{c.get('user_suffix') or ''}"}]
+    options = {"model": model, "response_format": {"type": "json_object"}}
+    if temp is not None:
+        options["temperature"] = temp
+    if os.getenv("ANSWER_REASONING"):
+        options["reasoning_effort"] = os.environ["ANSWER_REASONING"]
+
+    def completion(api, history):
+        response = api.chat.completions.create(messages=history, **options)
+        meta["input_tokens"] += getattr(response.usage, "prompt_tokens", 0) or 0
+        meta["output_tokens"] += getattr(response.usage, "completion_tokens", 0) or 0
+        return _parse(response.choices[0].message.content)
+
+    budget = min(CFG["timeout_s"], timeout) if timeout is not None else CFG["timeout_s"]
+    draft = completion(client.with_options(timeout=budget), messages)
     info = {}
-    out = to_response(_parse(r.choices[0].message.content), hits, info)
-    meta["abstain"] = info  # 노션 8차 순서 1: 거절이 LLM 에서 났는지 후처리에서 났는지 로그로 가른다
+    out = to_response(draft, hits, info)
+    needs_repair = info["abstain_source"] in {"empty", "missing_citation"}
+    if needs_repair or os.getenv("ANSWER_VERIFY") == "1":
+        remaining = min(8.0, budget - (time.perf_counter() - t0))
+        if remaining > 1:
+            review = "질문의 모델별 요구사항, 수치와 단위, 계산, 조건, 각주를 원문에 다시 대조하세요. 직접 뒷받침되는 항목만 답하고, 확인된 항목이 하나라도 있으면 나머지만 확인 불가로 표시하세요. 같은 JSON 형식으로 답변에 실제로 사용한 근거 번호만 citations에 적으세요."
+            try:
+                checked = completion(client.with_options(timeout=remaining), messages + [
+                    {"role": "assistant", "content": json.dumps(draft, ensure_ascii=False)},
+                    {"role": "user", "content": review}])
+            except Exception as exc:
+                meta["verification_error"] = type(exc).__name__
+            else:
+                if checked.get("answer"):
+                    out = to_response(checked, hits, info)
+    meta.update(model=model, latency_ms=int((time.perf_counter() - t0) * 1000), abstain=info)
     return {**out, "meta": meta}
