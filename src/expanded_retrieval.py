@@ -41,6 +41,12 @@ def doc_type(row):
     return {"BRO": "brochure", "QSG": "guide", "MAN": "manual"}[row["document_id"].split("-")[0]]
 
 
+def procedure_key(text):
+    """Strip generic title suffixes to match the name of a specific operation."""
+    phrase = re.sub(r"(?:\s+(?:설정|변경|사용|기능|방법))+$", "", text.strip())
+    return re.sub(r"[^가-힣a-z0-9]", "", phrase.casefold())
+
+
 def supplement(question, hits, models, mode):
     rows, kiwi, titles, bodies = index()
     terms = _tokenize(remove_model_codes(question), kiwi)
@@ -64,7 +70,27 @@ def supplement(question, hits, models, mode):
         return any(h["document_id"] == pdf and abs(h["source_pdf_page"] - page) <= 1 for h in anchors)
 
     extra = []
-    if mode in {"heading", "combined"}:
+    if mode == "procedure":
+        query = procedure_key(remove_model_codes(question))
+        ranked = []
+        for i, row in enumerate(rows):
+            title = procedure_key(row.get("title") or "")
+            if (len(title) >= 4 and title in query and scoped_match(row)
+                    and (not documents or doc_type(row) in documents)):
+                ranked.append((len(title), float(combined[i]), row["document_id"], row["source_pdf_page"]))
+        pages = list(dict.fromkeys((doc, page) for _, _, doc, page in sorted(ranked, reverse=True)))[:2]
+        for doc, page in pages:
+            page_rows = [row for row in rows if row["document_id"] == doc and row["source_pdf_page"] == page]
+            for row in page_rows:
+                if scoped_match(row) and row["chunk_id"] not in have:
+                    have.add(row["chunk_id"])
+                    extra.append(row)
+                    if len(extra) == 6:
+                        break
+            if len(extra) == 6:
+                break
+    if mode in {"heading", "combined", "procedure"}:
+        cap = len(extra) + 5
         for i in np.argsort(-combined, kind="stable"):
             row = rows[i]
             if combined[i] <= 0:
@@ -72,9 +98,9 @@ def supplement(question, hits, models, mode):
             if row["chunk_id"] not in have and scoped_match(row) and (not documents or doc_type(row) in documents):
                 have.add(row["chunk_id"])
                 extra.append(row)
-                if len(extra) == 5:
+                if len(extra) == cap:
                     break
-    if mode in {"neighbor", "combined"}:
+    if mode in {"neighbor", "combined", "procedure"}:
         cap = len(extra) + 4
         for i in np.argsort(-body_scores, kind="stable"):
             row = rows[i]
@@ -86,4 +112,6 @@ def supplement(question, hits, models, mode):
                 if len(extra) == cap:
                     break
     # Give the supplements early attention while preserving the strongest original hits.
+    if mode == "procedure" and extra:
+        return hits[:2] + extra + hits[2:]
     return hits[:4] + extra + hits[4:]

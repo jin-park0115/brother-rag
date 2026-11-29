@@ -24,6 +24,8 @@ PROFILES = {
     "09_consensus": {"ANSWER_STRATEGY": "ensemble"},
     "10_combined": {"RETRIEVAL_SUPPLEMENT": "combined", "RETRIEVAL_GENERAL_SLOTS": "13",
                     "ANSWER_STRATEGY": "ensemble"},
+    "11_procedure_anchor": {"RETRIEVAL_SUPPLEMENT": "procedure", "RETRIEVAL_GENERAL_SLOTS": "13",
+                            "ANSWER_STRATEGY": "ensemble"},
 }
 
 

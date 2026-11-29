@@ -244,7 +244,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                 "usage": usage(rewrite_usage), "status": status, "debug": debug}
 
     supplemental = os.getenv("RETRIEVAL_SUPPLEMENT")
-    if supplemental in {"heading", "neighbor", "combined"}:
+    if supplemental in {"heading", "neighbor", "combined", "procedure"}:
         try:
             from src.expanded_retrieval import supplement
             hits = supplement(question, hits, r.get("target_models") or [], supplemental)

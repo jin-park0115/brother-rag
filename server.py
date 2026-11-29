@@ -52,7 +52,7 @@ async def _prewarm_table_rows_at_startup():
 
 @app.on_event("startup")
 async def _prewarm_supplemental_index():
-    if os.getenv("RETRIEVAL_SUPPLEMENT") not in {"heading", "neighbor", "combined"}:
+    if os.getenv("RETRIEVAL_SUPPLEMENT") not in {"heading", "neighbor", "combined", "procedure"}:
         return
     try:
         from src.expanded_retrieval import index
