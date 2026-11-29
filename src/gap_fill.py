@@ -98,6 +98,9 @@ def fill(question, hits, target_models, first, started, budget_s=22.0):
         return None, usage, debug
     seen = {h.get("chunk_id") for h in hits}
     new = extra_hits(queries, target_models, seen)
+    if os.getenv("ANSWER_GAP_UNFILTERED", "0") == "1":
+        # 미지원 판단 근거(다른 모델 전용 절의 '관련 모델' 목록)는 모델 필터에 걸려 안 보임 → 필터 없이 검색어당 2개 추가
+        new += extra_hits(queries, None, seen, per_query=2, cap=6)
     debug["new_chunk_ids"] = [h["chunk_id"] for h in new]
     if not new:
         return None, usage, debug
@@ -108,6 +111,7 @@ def fill(question, hits, target_models, first, started, budget_s=22.0):
         debug["error"] = type(exc).__name__
         return None, usage, debug
     meta = second.pop("meta", None) or {}
+    second["_hits"] = merged  # pipeline이 꺼내 씀 (응답에는 안 나감)
     usage["input_tokens"] += meta.get("input_tokens", 0) or 0
     usage["output_tokens"] += meta.get("output_tokens", 0) or 0
     debug["gaps_after"] = gap_count(second.get("answer"))

@@ -23,7 +23,7 @@ TIME_BUDGET_S = 50  # Runner 제한 60초 - 네트워크/터널 여유
 MAX_BYTES = 60_000  # 규격 64KB 이하
 
 ROOT = Path(__file__).resolve().parent
-LOG_PATH = ROOT / "logs/agent_runs.jsonl"  # git에 안 올림
+LOG_PATH = Path(os.getenv("AGENT_LOG_PATH") or ROOT / "logs/agent_runs.jsonl")  # git에 안 올림. 서버 여러 개를 띄울 때만 따로 지정
 RUN_ID = time.strftime("run-%Y%m%d-%H%M%S")  # 서버를 띄울 때마다 새 run
 try:  # 공식 제출 SHA와 실제 실행 코드가 같은지 로그로 확인
     COMMIT = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()

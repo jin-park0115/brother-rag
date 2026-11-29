@@ -1,4 +1,4 @@
-"""C / 전체 조립: 질문 → B retrieve() → C generate() → 규격 v2 응답(usage 포함)."""
+﻿"""C / 전체 조립: 질문 → B retrieve() → C generate() → 규격 v2 응답(usage 포함)."""
 import logging
 import os
 import time
@@ -24,7 +24,7 @@ DEFAULT_EVIDENCE_LINKS = _LINKS if os.path.isfile(_LINKS) else None
 # 11/28 모의 150문항×2: base 81.4 (9차 설정 78.0), P95 10.9초, 문항당 약 4,970토큰. 9차 BGE 로컬 리랭크는 근거 재현율 86.8% → Hybrid 8칸 91.2%.
 # 되돌리기: RETRIEVAL_RERANK_BACKEND=local RETRIEVAL_GENERAL_SLOTS=4 (9차) / RETRIEVAL_RERANK_BACKEND=api (API 리랭크)
 DEFAULT_RERANK_BACKEND = "hybrid"
-DEFAULT_GENERAL_SLOTS = "8"
+DEFAULT_GENERAL_SLOTS = "20"  # FINAL v2: 320문항 비교 1위(V21)
 DEFAULT_RERANK = "1"  # 4차(11/24): Hybrid 후보 20 → gpt-6-luna 리랭킹 4 + 사양표 행 1. 0이면 4+1만
 
 
@@ -101,7 +101,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         rerank_enabled = False
     # 9차 제출 설정 = 코드 기본값 (환경 변수 없이 띄워도 6단계 평가와 같게): BGE 로컬 리랭크, 후보 20
     local_enabled = rerank_enabled and os.getenv("RETRIEVAL_LOCAL_RERANK", "1") == "1"
-    pool_size = positive_setting("RETRIEVAL_LOCAL_RERANK_POOL_SIZE", 20, GENERAL_SLOTS + 1, 30) if local_enabled else api_pool_size()
+    pool_size = positive_setting("RETRIEVAL_LOCAL_RERANK_POOL_SIZE", 30, GENERAL_SLOTS + 1, 30) if local_enabled else api_pool_size()
     long_q = rerank_enabled and local_enabled and long_question(question)
     general_slots = int(os.getenv("RETRIEVAL_LONG_GENERAL_SLOTS") or 6) if long_q else int(os.getenv("RETRIEVAL_GENERAL_SLOTS") or DEFAULT_GENERAL_SLOTS)
     context_limit = general_slots + 1 if general_slots != GENERAL_SLOTS else CFG["max_context_chunks"]
@@ -282,24 +282,56 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     if out is not None:
         out["usage"] = usage(rewrite_usage, cache_hit=True)  # 답변 생성은 캐시, 재작성 호출 토큰만
     else:
-        out = generate(question, hits, llm=CFG["default_llm"], limit=context_limit)
-        meta = out.pop("meta", None) or {}
+        from src import gap_fill, variants
+        extra_usage = {"input_tokens": 0, "output_tokens": 0}
+
+        def _acc(u):
+            extra_usage["input_tokens"] += (u or {}).get("input_tokens", 0) or 0
+            extra_usage["output_tokens"] += (u or {}).get("output_tokens", 0) or 0
+
+        target_models = r.get("target_models") or []
+        if variants.decompose_enabled():  # 실험: 사전 질문 분해 검색
+            new, u, dd = variants.decompose_hits(question, list(hits)[:context_limit], target_models)
+            _acc(u)
+            debug["decompose"] = dd
+            if new:
+                hits = list(hits)[:context_limit] + new
+                context_limit = len(hits)
+        n_ens = variants.ensemble_n()
+        if n_ens > 1:  # 실험: N개 답변 병합
+            out, u, de = variants.ensemble_generate(question, hits, context_limit, n_ens)
+            _acc(u)
+            debug["ensemble"] = de
+            meta = {}
+        else:
+            out = generate(question, hits, llm=CFG["default_llm"], limit=context_limit)
+            meta = out.pop("meta", None) or {}
         if meta.get("abstain"):  # LLM 원래 abstained + 거절이 정해진 단계 (캐시 적중 응답에는 없음)
             debug["abstain"] = meta.pop("abstain")
         # FINAL: 답에 '기재 없음'이 있으면 빠진 항목만 다시 검색해 한 번 더 답한다 (src/gap_fill.py)
-        from src import gap_fill
-        if gap_fill.enabled() and gap_fill.needs_fill(out):
-            first_hits = list(hits)[:context_limit]
+        cur_hits = list(hits)[:context_limit]
+        for round_no in range(int(os.getenv("ANSWER_GAP_ROUNDS", "1") or 1)):
+            if not (gap_fill.enabled() and gap_fill.needs_fill(out)):
+                break
             better, fill_usage, fill_debug = gap_fill.fill(
-                question, first_hits, r.get("target_models") or [], out, started_at)
+                question, cur_hits, target_models, out, started_at,
+                budget_s=float(os.getenv("ANSWER_GAP_BUDGET_S", "22")))
+            debug.setdefault("gap_fill_rounds", []).append(fill_debug)
             debug["gap_fill"] = fill_debug
-            if better is not None:
-                fill_meta = better.pop("meta", None) or {}
-                if fill_meta.get("abstain"):
-                    debug["abstain_gap_fill"] = fill_meta.pop("abstain")
-                out = better
-            meta["input_tokens"] = (meta.get("input_tokens") or 0) + (fill_usage.get("input_tokens") or 0)
-            meta["output_tokens"] = (meta.get("output_tokens") or 0) + (fill_usage.get("output_tokens") or 0)
+            _acc(fill_usage)
+            if better is None:
+                break
+            better.pop("meta", None)
+            cur_hits = better.pop("_hits", None) or cur_hits  # 다음 라운드·검수는 늘린 근거 기준
+            out = better
+        if variants.verify_enabled() and time.perf_counter() - started_at < float(os.getenv("ANSWER_VERIFY_BUDGET_S", "25")):
+            fixed, u, dv = variants.verify_and_fix(question, cur_hits, target_models, out, len(cur_hits))
+            _acc(u)
+            debug["verify"] = dv
+            if fixed is not None:
+                out = fixed
+        meta["input_tokens"] = (meta.get("input_tokens") or 0) + extra_usage["input_tokens"]
+        meta["output_tokens"] = (meta.get("output_tokens") or 0) + extra_usage["output_tokens"]
         for field, tokens in chain(rerank_usage.items(), rewrite_usage.items()):
             meta[field] = (meta.get(field) or 0) + tokens
         out["usage"] = usage(meta)

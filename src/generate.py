@@ -1,4 +1,4 @@
-"""C / LLM 답변·인용
+﻿"""C / LLM 답변·인용
 
 generate(question, hits, llm=None) -> 규격 v1 응답 dict (+ 측정용 meta)
 hits 는 B의 retrieve() candidates (docs/interfaces.md). LLM은 hits 안의 내용만 근거로 쓴다.
@@ -100,6 +100,10 @@ SYSTEM_MEDIUM = """너는 Brother 프린터 설명서 기술지원 담당이다.
 10. 답은 '모델 + 항목 + 값·단위 + 조건'이 들어간 완결된 문장으로 쓴다. 같은 표·절의 관련 값·조건·제한·목록, 절차는 첫 버튼·메뉴 진입부터 빠짐없이 쓴다.
 11. 질문이 브로슈어·설명서 기준을 지정하면 그 출처 값으로 답한다. 한쪽 자료에만 있는 값은 출처를 밝혀 답하고 "설명서에 없다"고 쓰지 않는다. 두 자료가 다르면 둘 다 출처·조건과 함께 적는다.
 """ + _RULE7
+
+COMPLETE_RULE = """13. 완결성: 메뉴 경로는 첫 버튼(메뉴/설정/(팩스) 등)부터 마지막 선택·확인([예], [OK], [설정])까지 근거 표기 그대로 쓴다. 선택 가능한 값이 나열돼 있으면 전부 쓴다. 지원 여부를 답할 때는 근거의 적용(관련) 모델 목록을 그대로 함께 쓴다. 질문 모델이 그 목록에 없으면 거절하지 말고 '지원하지 않는다'고 답한다(abstained=false). 절차는 단계·주의사항·조건을 빠뜨리지 않는다."""
+if os.getenv("ANSWER_COMPLETE_RULE", "1") == "1":
+    SYSTEM = SYSTEM.replace("\n7. 거부 판단", "\n" + COMPLETE_RULE + "\n7. 거부 판단", 1)
 
 if os.getenv("ANSWER_PROMPT") == "short":
     SYSTEM = SYSTEM_SHORT

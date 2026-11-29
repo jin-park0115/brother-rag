@@ -1,0 +1,158 @@
+﻿{
+    "V01_base":  {
+                     "port":  8201,
+                     "env":  {
+                                 "ANSWER_GAP_FILL":  "0"
+                             }
+                 },
+    "V02_gap":  {
+                    "port":  8202,
+                    "env":  {
+
+                            }
+                },
+    "V03_gap_rhigh":  {
+                          "port":  8203,
+                          "env":  {
+                                      "ANSWER_REASONING":  "high"
+                                  }
+                      },
+    "V04_gap_slots14":  {
+                            "port":  8204,
+                            "env":  {
+                                        "RETRIEVAL_GENERAL_SLOTS":  "14"
+                                    }
+                        },
+    "V05_gap_apirr":  {
+                          "port":  8205,
+                          "env":  {
+                                      "RETRIEVAL_RERANK_BACKEND":  "api"
+                                  }
+                      },
+    "V06_gap_rewrite":  {
+                            "port":  8206,
+                            "env":  {
+                                        "RETRIEVAL_REWRITE":  "1"
+                                    }
+                        },
+    "V07_gap_verify":  {
+                           "port":  8207,
+                           "env":  {
+                                       "ANSWER_VERIFY":  "1"
+                                   }
+                       },
+    "V08_gap_decomp":  {
+                           "port":  8208,
+                           "env":  {
+                                       "RETRIEVAL_DECOMPOSE":  "1"
+                                   }
+                       },
+    "V09_gap_ens3":  {
+                         "port":  8209,
+                         "env":  {
+                                     "ANSWER_ENSEMBLE":  "3"
+                                 }
+                     },
+    "V10_gap_2rounds":  {
+                            "port":  8210,
+                            "env":  {
+                                        "ANSWER_GAP_ROUNDS":  "2"
+                                    }
+                        },
+    "V11_decomp_verify_rmed":  {
+                                   "port":  8211,
+                                   "env":  {
+                                               "RETRIEVAL_DECOMPOSE":  "1",
+                                               "ANSWER_VERIFY":  "1",
+                                               "ANSWER_REASONING":  "medium"
+                                           }
+                               },
+    "V12_max_retrieval":  {
+                              "port":  8212,
+                              "env":  {
+                                          "RETRIEVAL_GENERAL_SLOTS":  "14",
+                                          "RETRIEVAL_DECOMPOSE":  "1",
+                                          "ANSWER_VERIFY":  "1",
+                                          "ANSWER_GAP_ROUNDS":  "2"
+                                      }
+                          },
+    "V13_s14_apirr":  {
+                          "env":  {
+                                      "RETRIEVAL_GENERAL_SLOTS":  "14",
+                                      "RETRIEVAL_LOCAL_RERANK_POOL_SIZE":  "30",
+                                      "RETRIEVAL_RERANK_BACKEND":  "api"
+                                  },
+                          "port":  8213
+                      },
+    "V14_s20_pool30":  {
+                           "env":  {
+                                       "RETRIEVAL_LOCAL_RERANK_POOL_SIZE":  "30",
+                                       "RETRIEVAL_GENERAL_SLOTS":  "20"
+                                   },
+                           "port":  8214
+                       },
+    "V15_s14_2rounds":  {
+                            "env":  {
+                                        "RETRIEVAL_GENERAL_SLOTS":  "14",
+                                        "ANSWER_GAP_ROUNDS":  "2"
+                                    },
+                            "port":  8215
+                        },
+    "V16_s14_ens3":  {
+                         "env":  {
+                                     "RETRIEVAL_GENERAL_SLOTS":  "14",
+                                     "ANSWER_ENSEMBLE":  "3"
+                                 },
+                         "port":  8216
+                     },
+    "V17_s14_rewrite":  {
+                            "env":  {
+                                        "RETRIEVAL_REWRITE":  "1",
+                                        "RETRIEVAL_GENERAL_SLOTS":  "14"
+                                    },
+                            "port":  8217
+                        },
+    "V18_s14_pool30_2r":  {
+                              "env":  {
+                                          "RETRIEVAL_GENERAL_SLOTS":  "14",
+                                          "RETRIEVAL_LOCAL_RERANK_POOL_SIZE":  "30",
+                                          "ANSWER_GAP_ROUNDS":  "2"
+                                      },
+                              "port":  8218
+                          },
+    "V19_s20_unfilt_rule":  {
+                                "env":  {
+                                            "RETRIEVAL_GENERAL_SLOTS":  "20",
+                                            "ANSWER_COMPLETE_RULE":  "1",
+                                            "RETRIEVAL_LOCAL_RERANK_POOL_SIZE":  "30",
+                                            "ANSWER_GAP_UNFILTERED":  "1"
+                                        },
+                                "port":  8219
+                            },
+    "V20_s20_unfilt":  {
+                           "env":  {
+                                       "RETRIEVAL_GENERAL_SLOTS":  "20",
+                                       "RETRIEVAL_LOCAL_RERANK_POOL_SIZE":  "30",
+                                       "ANSWER_GAP_UNFILTERED":  "1"
+                                   },
+                           "port":  8220
+                       },
+    "V21_s20_rule":  {
+                         "env":  {
+                                     "RETRIEVAL_GENERAL_SLOTS":  "20",
+                                     "ANSWER_COMPLETE_RULE":  "1",
+                                     "RETRIEVAL_LOCAL_RERANK_POOL_SIZE":  "30"
+                                 },
+                         "port":  8221
+                     },
+    "V22_s20_unfilt_rule_2r":  {
+                                   "env":  {
+                                               "RETRIEVAL_GENERAL_SLOTS":  "20",
+                                               "ANSWER_COMPLETE_RULE":  "1",
+                                               "RETRIEVAL_LOCAL_RERANK_POOL_SIZE":  "30",
+                                               "ANSWER_GAP_UNFILTERED":  "1",
+                                               "ANSWER_GAP_ROUNDS":  "2"
+                                           },
+                                   "port":  8222
+                               }
+}
