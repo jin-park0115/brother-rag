@@ -15,7 +15,8 @@ DIR = Path(__file__).resolve().parents[1] / "data/cache/answers"  # git에 안 �
 
 
 def enabled():
-    return os.getenv("ANSWER_CACHE", "1") != "0"
+    # FINAL 규정: 2회차에 이전 답변 전체를 재사용하는 캐시 금지 → 기본 끔. 로컬 실험에서만 ANSWER_CACHE=1
+    return os.getenv("ANSWER_CACHE", "0") == "1"
 
 
 def key(question, chunk_ids, model, prompt, settings):

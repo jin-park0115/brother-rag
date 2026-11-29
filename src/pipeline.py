@@ -90,6 +90,7 @@ def rerank_pool(candidates, row=None, limit=POOL_SIZE):
 
 
 def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False) -> dict:
+    started_at = time.perf_counter()
     slots = table_slots()
     rerank_enabled = (
         mode == "hybrid" and slots == "1" and CFG["max_context_chunks"] == 5
@@ -285,6 +286,20 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         meta = out.pop("meta", None) or {}
         if meta.get("abstain"):  # LLM 원래 abstained + 거절이 정해진 단계 (캐시 적중 응답에는 없음)
             debug["abstain"] = meta.pop("abstain")
+        # FINAL: 답에 '기재 없음'이 있으면 빠진 항목만 다시 검색해 한 번 더 답한다 (src/gap_fill.py)
+        from src import gap_fill
+        if gap_fill.enabled() and gap_fill.needs_fill(out):
+            first_hits = list(hits)[:context_limit]
+            better, fill_usage, fill_debug = gap_fill.fill(
+                question, first_hits, r.get("target_models") or [], out, started_at)
+            debug["gap_fill"] = fill_debug
+            if better is not None:
+                fill_meta = better.pop("meta", None) or {}
+                if fill_meta.get("abstain"):
+                    debug["abstain_gap_fill"] = fill_meta.pop("abstain")
+                out = better
+            meta["input_tokens"] = (meta.get("input_tokens") or 0) + (fill_usage.get("input_tokens") or 0)
+            meta["output_tokens"] = (meta.get("output_tokens") or 0) + (fill_usage.get("output_tokens") or 0)
         for field, tokens in chain(rerank_usage.items(), rewrite_usage.items()):
             meta[field] = (meta.get(field) or 0) + tokens
         out["usage"] = usage(meta)
