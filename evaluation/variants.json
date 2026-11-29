@@ -154,5 +154,57 @@
                                                "ANSWER_GAP_ROUNDS":  "2"
                                            },
                                    "port":  8222
-                               }
+                               },
+    "V23_rr40":  {
+                     "env":  {
+                                 "RETRIEVAL_RERANK_BODY_MAX":  "1200",
+                                 "RETRIEVAL_RERANK_POOL_MAX":  "40",
+                                 "ANSWER_COMPLETE_RULE":  "1",
+                                 "RETRIEVAL_RERANK_BODY_CHARS":  "1200",
+                                 "RETRIEVAL_RERANK_BACKEND":  "api",
+                                 "RETRIEVAL_POOL_MAX":  "40",
+                                 "RETRIEVAL_LOCAL_RERANK_POOL_SIZE":  "40",
+                                 "RETRIEVAL_GENERAL_SLOTS":  "20"
+                             },
+                     "port":  8223
+                 },
+    "V24_rr50_med":  {
+                         "env":  {
+                                     "RETRIEVAL_RERANK_REASONING":  "medium",
+                                     "RETRIEVAL_RERANK_BODY_MAX":  "1200",
+                                     "RETRIEVAL_RERANK_POOL_MAX":  "50",
+                                     "ANSWER_COMPLETE_RULE":  "1",
+                                     "RETRIEVAL_RERANK_BODY_CHARS":  "1200",
+                                     "RETRIEVAL_RERANK_BACKEND":  "api",
+                                     "RETRIEVAL_POOL_MAX":  "50",
+                                     "RETRIEVAL_LOCAL_RERANK_POOL_SIZE":  "50",
+                                     "RETRIEVAL_GENERAL_SLOTS":  "20"
+                                 },
+                         "port":  8224
+                     },
+    "V25_rr40_unfilt":  {
+                            "env":  {
+                                        "RETRIEVAL_RERANK_BODY_MAX":  "1200",
+                                        "RETRIEVAL_RERANK_POOL_MAX":  "40",
+                                        "ANSWER_COMPLETE_RULE":  "1",
+                                        "RETRIEVAL_RERANK_BODY_CHARS":  "1200",
+                                        "RETRIEVAL_RERANK_BACKEND":  "api",
+                                        "ANSWER_GAP_UNFILTERED":  "1",
+                                        "RETRIEVAL_POOL_MAX":  "40",
+                                        "RETRIEVAL_LOCAL_RERANK_POOL_SIZE":  "40",
+                                        "RETRIEVAL_GENERAL_SLOTS":  "20"
+                                    },
+                            "port":  8225
+                        },
+    "V26_rr30_s20":  {
+                         "env":  {
+                                     "RETRIEVAL_RERANK_BODY_MAX":  "1200",
+                                     "RETRIEVAL_RERANK_POOL_MAX":  "30",
+                                     "ANSWER_COMPLETE_RULE":  "1",
+                                     "RETRIEVAL_RERANK_BODY_CHARS":  "1200",
+                                     "RETRIEVAL_RERANK_BACKEND":  "api",
+                                     "RETRIEVAL_GENERAL_SLOTS":  "20"
+                                 },
+                         "port":  8226
+                     }
 }

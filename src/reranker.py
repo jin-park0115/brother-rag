@@ -1,4 +1,4 @@
-"""Select four general Hybrid hits with the official generation model."""
+﻿"""Select four general Hybrid hits with the official generation model."""
 
 import json
 import logging
@@ -6,11 +6,11 @@ import os
 
 from src.generate import _client
 
-POOL_SIZE = 20
+POOL_SIZE = int(os.getenv('RETRIEVAL_RERANK_POOL_MAX', '40'))
 GENERAL_SLOTS = 4
 MODEL = "gpt-6-luna"
 TIMEOUT_S = 10.0
-MAX_BODY_CHARS = 600
+MAX_BODY_CHARS = int(os.getenv('RETRIEVAL_RERANK_BODY_MAX', '1200'))
 LOGGER = logging.getLogger(__name__)
 PROMPT = """Brother 프린터 설명서 검색 결과를 정렬한다.
 질문의 모델, 실제로 묻는 기능, 요청한 조건에 직접 답하는 근거를 우선한다.
@@ -45,7 +45,7 @@ def api_pool_size():
 
 def _candidate(hit, with_outside=False):
     content = hit.get("content") or ""
-    limit = positive_setting("RETRIEVAL_RERANK_BODY_CHARS", MAX_BODY_CHARS, 120, MAX_BODY_CHARS)
+    limit = positive_setting("RETRIEVAL_RERANK_BODY_CHARS", int(os.getenv("RETRIEVAL_RERANK_BODY_CHARS_DEFAULT", "1200")), 120, MAX_BODY_CHARS)
     if len(content) > limit:
         separator = "\n…\n"
         head_chars = limit * 3 // 4

@@ -23,7 +23,7 @@ DEFAULT_EVIDENCE_LINKS = _LINKS if os.path.isfile(_LINKS) else None
 # Final(11/30) 제출 설정 = 코드 기본값: 리랭크 없이 Hybrid 순서로 근거 8 + 사양표 행 1.
 # 11/28 모의 150문항×2: base 81.4 (9차 설정 78.0), P95 10.9초, 문항당 약 4,970토큰. 9차 BGE 로컬 리랭크는 근거 재현율 86.8% → Hybrid 8칸 91.2%.
 # 되돌리기: RETRIEVAL_RERANK_BACKEND=local RETRIEVAL_GENERAL_SLOTS=4 (9차) / RETRIEVAL_RERANK_BACKEND=api (API 리랭크)
-DEFAULT_RERANK_BACKEND = "hybrid"
+DEFAULT_RERANK_BACKEND = "api"  # FINAL v3: 후보 40 API 리랭크(V23) 공식 240 Answer 95.6
 DEFAULT_GENERAL_SLOTS = "20"  # FINAL v2: 320문항 비교 1위(V21)
 DEFAULT_RERANK = "1"  # 4차(11/24): Hybrid 후보 20 → gpt-6-luna 리랭킹 4 + 사양표 행 1. 0이면 4+1만
 
@@ -101,7 +101,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
         rerank_enabled = False
     # 9차 제출 설정 = 코드 기본값 (환경 변수 없이 띄워도 6단계 평가와 같게): BGE 로컬 리랭크, 후보 20
     local_enabled = rerank_enabled and os.getenv("RETRIEVAL_LOCAL_RERANK", "1") == "1"
-    pool_size = positive_setting("RETRIEVAL_LOCAL_RERANK_POOL_SIZE", 30, GENERAL_SLOTS + 1, 30) if local_enabled else api_pool_size()
+    pool_size = positive_setting("RETRIEVAL_LOCAL_RERANK_POOL_SIZE", 40, GENERAL_SLOTS + 1, int(os.getenv("RETRIEVAL_POOL_MAX", "40"))) if local_enabled else api_pool_size()
     long_q = rerank_enabled and local_enabled and long_question(question)
     general_slots = int(os.getenv("RETRIEVAL_LONG_GENERAL_SLOTS") or 6) if long_q else int(os.getenv("RETRIEVAL_GENERAL_SLOTS") or DEFAULT_GENERAL_SLOTS)
     context_limit = general_slots + 1 if general_slots != GENERAL_SLOTS else CFG["max_context_chunks"]
