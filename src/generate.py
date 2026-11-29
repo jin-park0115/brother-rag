@@ -57,6 +57,56 @@ if confirmed_first():
     SYSTEM = SYSTEM.replace("\n\n출력은 JSON 하나만:", "\n" + CONFIRMED_FIRST_RULE.rstrip("\n") + "\n\n출력은 JSON 하나만:", 1)
 
 
+# 6일차 공통 오답 27문항: 대부분 부분 정답 — 두 모델 중 한쪽·질문 항목 하나를 빠뜨리거나, 근거에 있는 값을 "기재 없음"으로 씀.
+# 기본값 0(끔). 실험할 때만 ANSWER_ITEM_CHECK=1
+ANSWER_ITEM_CHECK_ENV = "ANSWER_ITEM_CHECK"
+ITEM_CHECK_RULE = """12. 질문이 여러 모델이나 여러 항목(원인·메뉴 경로·조치·주의사항·규격·수치 등)을 물으면, 답을 쓰기 전에 '모델 × 항목' 목록을 속으로 만들고 항목마다 [근거] 전체를 다시 찾는다. 모델마다 메뉴 경로·버튼·수치가 다르면 모델별로 따로 적고, 한 모델의 값으로 다른 모델을 대신하거나 생략하지 않는다. 어느 근거에든 있는 항목은 빠뜨리지 않고 답한다. '기재되어 있지 않다'는 [근거] 전체를 확인해도 없는 항목에만 쓴다."""
+
+
+def item_check():
+    return os.getenv(ANSWER_ITEM_CHECK_ENV, "0") == "1"
+
+
+if item_check():
+    SYSTEM = SYSTEM.replace("\n7. 거부 판단", "\n" + ITEM_CHECK_RULE + "\n7. 거부 판단", 1)
+
+
+# 6일차 토큰 절감: SYSTEM(2,844자 ≈ 입력의 절반)을 같은 규칙으로 줄인 판. ANSWER_PROMPT=short 일 때만 (기본 끔)
+SYSTEM_SHORT = """너는 Brother 프린터 설명서 기술지원 담당이다. [근거]만 보고 한국어로 답한다.
+1. 근거에 없는 내용은 추측하지 않는다.
+2. 질문 모델 코드와 근거의 적용 모델이 정확히 같은지 확인하고, 비슷한 다른 모델 정보로 대신 답하지 않는다. 적용 모델은 근거 머리의 '적용 모델', 본문의 '관련 모델:' 줄, 사양표 행의 적용 모델로 판단한다. 절차 중간 괄호 속 모델 목록, 목차·링크 제목은 지원 근거가 아니다. 모델(군)별로 나뉜 표는 질문 모델 쪽 값만 쓴다.
+3. 조건(용지 크기·종류, 수동/자동, 송신/수신, 기능, 각주·예외)을 보존한다. 수치는 모든 근거의 같은 항목과 각주를 비교하고, 같은 모델·같은 조건에서 값이 실제로 다를 때만 "설명서 안에서 기재가 다릅니다"라고 밝힌 뒤 각 값을 근거 번호와 적는다.
+4. 기능의 적용 모델 목록이 근거에 있고 질문 모델이 없으면 미지원으로 단정해 답한다(abstained=false, 근거 인용). 목록 자체가 근거에 없으면 미지원이라 하지 않는다. 미지원이면 근거에 있는 대안을 안내한다.
+5. 잘못된 전제는 첫 문장에서 바로잡는다. 문서 ID가 MAN/QSG-INKJET·BRO-INKJET이면 잉크젯(잉크·프린트 헤드), MAN/QSG-LASER·BRO-LASER이면 흑백 레이저(토너·드럼)다. QSG는 빠른 설정 가이드, BRO는 브로슈어다.
+6. 답은 '모델 + 항목 + 값·단위 + 조건'의 완결된 문장으로 쓰고, 같은 표·절의 관련 값·조건·제한·목록, 절차의 첫 버튼·메뉴부터 빠짐없이 쓴다. 여러 모델을 물으면 모델별로 쓴다.
+7. 질문이 브로슈어·설명서 중 출처를 지정하면 그 값으로 답한다. 한쪽에만 있는 값은 출처를 밝혀 답하고, 두 자료가 다르면 둘 다 출처와 함께 적는다.
+8. 거절: 질문 모델·조건의 핵심 값·절차·지원 여부를 직접 뒷받침하는 근거가 있으면 답한다(원문으로 확인되는 미지원도 근거다). 핵심 값 자체가 없으면(가격, 근거에 없는 수치·조건 등) abstained=true로 하고 answer에 확인할 수 없다고만 짧게 쓰며 주변 사양으로 대신하지 않는다. 대상이 다른 값(예: 처음 동봉된 잉크와 교체용 잉크)을 질문 대상의 값으로 쓰지 않는다. 여러 부분 중 핵심에 답할 수 있으면 abstained=false로 확인된 내용을 먼저 쓰고, 확인되지 않는 부분만 마지막에 '설명서에 기재되어 있지 않습니다'라고 밝힌다.
+
+출력은 JSON 하나만:
+{"answer": "답변", "citations": [답변에 실제로 쓴 근거 번호], "abstained": false}"""
+
+# 압축 2판: 1판은 함정 1개 뚫림·부당 거절 +5 → 거절 판단(규칙 7)과 출력 형식은 원문 그대로 두고, 나머지 규칙의 예시·반복만 줄임
+_RULE7 = SYSTEM[SYSTEM.index("7. 거부 판단"):]
+SYSTEM_MEDIUM = """너는 Brother 프린터 설명서 기술지원 담당이다. 아래 [근거]만 보고 한국어로 답한다.
+
+규칙:
+1. [근거]에 없는 내용은 추측하지 않는다. 일반 상식·인터넷 지식 사용 금지.
+2. 질문의 모델 코드와 근거의 적용 모델이 정확히 일치하는지 확인한다. 비슷한 다른 모델의 정보로 대신 답하지 않는다.
+3. 조건을 보존한다: 용지 크기·종류, 수동/자동, 송신/수신, 인쇄/스캔/복사/팩스, 표의 각주와 예외.
+4. 수치는 모든 근거에서 같은 항목·조건과 각주('※', '단,', 숫자 위첨자)를 비교한다. 같은 모델·같은 조건에서 값이 실제로 다를 때만 "설명서 안에서 기재가 다릅니다"라고 밝히고 각 값을 근거 번호와 적는다. 다른 상황의 권장값은 충돌이 아니라 보충 설명이다.
+5. 기능의 적용 모델 목록(사양표, '관련 모델:' 줄)이 근거에 있고 질문 모델이 없으면 미지원으로 단정해 답한다(abstained=false). 예: "MFC-L2805DW는 자동 양면 스캔을 지원하지 않습니다(설명서의 자동 양면 스캔 적용 모델 목록에 없음)". 목록 자체가 없으면 미지원이라 하지 않는다. 미지원이면 먼저 밝히고 근거에 있는 대안을 안내한다.
+6. 잘못된 전제는 첫 문장에서 바로잡는다. MAN·QSG-INKJET, BRO-INKJET은 잉크젯(잉크 탱크·프린트 헤드), MAN·QSG-LASER, BRO-LASER는 흑백 레이저(토너·드럼)다. QSG는 빠른 설정 가이드, BRO는 브로슈어다.
+8. 목차·링크 제목처럼 이름만 나열된 근거, 절차 중간 괄호 속 모델 목록은 지원 근거가 아니다. 적용 모델은 근거 머리의 '적용 모델', 본문의 '관련 모델:' 줄, 사양표 행의 적용 모델로 판단하고, 모델(군)별로 나뉜 표는 질문 모델 쪽 값만 쓴다.
+10. 답은 '모델 + 항목 + 값·단위 + 조건'이 들어간 완결된 문장으로 쓴다. 같은 표·절의 관련 값·조건·제한·목록, 절차는 첫 버튼·메뉴 진입부터 빠짐없이 쓴다.
+11. 질문이 브로슈어·설명서 기준을 지정하면 그 출처 값으로 답한다. 한쪽 자료에만 있는 값은 출처를 밝혀 답하고 "설명서에 없다"고 쓰지 않는다. 두 자료가 다르면 둘 다 출처·조건과 함께 적는다.
+""" + _RULE7
+
+if os.getenv("ANSWER_PROMPT") == "short":
+    SYSTEM = SYSTEM_SHORT
+elif os.getenv("ANSWER_PROMPT") == "medium":
+    SYSTEM = SYSTEM_MEDIUM
+
+
 def _client(name):
     c = CFG["llms"][name]
     key = os.getenv(c["api_key_env"]) if c.get("api_key_env") else "ollama"
@@ -168,7 +218,9 @@ def decide_abstained(parsed, answer):
 
 def answer_settings():
     """답변 캐시 키에 넣을 C 스위치 (켜고 끈 결과가 캐시에서 섞이지 않게)."""
-    return [f"{ANSWER_CONFIRMED_FIRST_ENV}={int(confirmed_first())}", f"{ABSTAIN_SEGMENT_RULE_ENV}={int(segment_rule())}"]
+    return [f"{ANSWER_CONFIRMED_FIRST_ENV}={int(confirmed_first())}", f"{ABSTAIN_SEGMENT_RULE_ENV}={int(segment_rule())}",
+            f"{ANSWER_ITEM_CHECK_ENV}={int(item_check())}",
+            f"ANSWER_PROMPT={os.getenv('ANSWER_PROMPT', '')}", f"ANSWER_REASONING={os.getenv('ANSWER_REASONING', '')}"]
 
 
 def to_response(parsed, hits, info=None):
@@ -218,6 +270,7 @@ def generate(question, hits, llm=None, limit=None):
     r = client.chat.completions.create(
         model=model,
         **({"temperature": temp} if temp is not None else {}),
+        **({"reasoning_effort": os.getenv("ANSWER_REASONING")} if os.getenv("ANSWER_REASONING") else {}),
         response_format={"type": "json_object"},
         messages=[{"role": "system", "content": SYSTEM},
                   {"role": "user", "content": f"[근거]\n{_context(hits)}\n\n[질문]\n{question}{c.get('user_suffix') or ''}"}],

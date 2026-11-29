@@ -26,6 +26,9 @@ def rerank_local(question, candidates, slots):
     except Exception as exc:
         return None, type(exc).__name__
     order = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)
+    if os.getenv("RETRIEVAL_LOCAL_FUSION") == "1":  # BGE 순위와 Hybrid 순위(후보 순서)를 RRF로 합침 — BGE 단독이 조건을 놓치는 것 보완
+        bge_rank = {i: r for r, i in enumerate(order)}
+        order = sorted(range(len(scores)), key=lambda i: -(1 / (60 + bge_rank[i]) + 1 / (60 + i)))
     # 9차 공식 로그: BGE가 hybrid 상위 1·2위를 버려 답을 놓침 → 그 둘은 항상 남기고 나머지 칸만 BGE 순서로 채움
     # (생성 단계가 근거를 5개로 자르므로 칸 수는 그대로)
     keep = set(range(min(int(os.getenv("RETRIEVAL_LOCAL_KEEP_HYBRID_TOP", "2")), slots, len(candidates))))

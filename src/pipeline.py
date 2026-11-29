@@ -20,6 +20,11 @@ _LINKS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 DEFAULT_EVIDENCE_LINKS = _LINKS if os.path.isfile(_LINKS) else None
 
 
+# Final(11/30) 제출 설정 = 코드 기본값: 리랭크 없이 Hybrid 순서로 근거 8 + 사양표 행 1.
+# 11/28 모의 150문항×2: base 81.4 (9차 설정 78.0), P95 10.9초, 문항당 약 4,970토큰. 9차 BGE 로컬 리랭크는 근거 재현율 86.8% → Hybrid 8칸 91.2%.
+# 되돌리기: RETRIEVAL_RERANK_BACKEND=local RETRIEVAL_GENERAL_SLOTS=4 (9차) / RETRIEVAL_RERANK_BACKEND=api (API 리랭크)
+DEFAULT_RERANK_BACKEND = "hybrid"
+DEFAULT_GENERAL_SLOTS = "8"
 DEFAULT_RERANK = "1"  # 4차(11/24): Hybrid 후보 20 → gpt-6-luna 리랭킹 4 + 사양표 행 1. 0이면 4+1만
 
 
@@ -97,8 +102,8 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
     local_enabled = rerank_enabled and os.getenv("RETRIEVAL_LOCAL_RERANK", "1") == "1"
     pool_size = positive_setting("RETRIEVAL_LOCAL_RERANK_POOL_SIZE", 20, GENERAL_SLOTS + 1, 30) if local_enabled else api_pool_size()
     long_q = rerank_enabled and local_enabled and long_question(question)
-    general_slots = int(os.getenv("RETRIEVAL_LONG_GENERAL_SLOTS", "6")) if long_q else GENERAL_SLOTS
-    context_limit = general_slots + 1 if long_q else CFG["max_context_chunks"]
+    general_slots = int(os.getenv("RETRIEVAL_LONG_GENERAL_SLOTS") or 6) if long_q else int(os.getenv("RETRIEVAL_GENERAL_SLOTS") or DEFAULT_GENERAL_SLOTS)
+    context_limit = general_slots + 1 if general_slots != GENERAL_SLOTS else CFG["max_context_chunks"]
     # 질의 재작성: 리랭킹 후보를 모을 때만. 실패하면 재작성 없이 기존 검색 (답변은 막지 않음)
     rewrite_debug, rewrite_usage, extra_queries = None, {}, None
     if rerank_enabled and (rewrite_setting() == "1" or long_q) and question.strip():
@@ -150,6 +155,8 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                 }
                 if row is None or len(pool) <= GENERAL_SLOTS:
                     rerank_debug["fallback_reason"] = "no_table_row" if row is None else "too_few_candidates"
+                    if general_slots != GENERAL_SLOTS:  # 칸을 늘린 설정이면 사양표 행이 없어도 Hybrid 순서로 칸 수를 맞춤
+                        hits = pool[:context_limit] if row is None else pool[:general_slots] + [row]
                 else:
                     version = row.get("data_version")
                     if version and not evidence_links and not local_enabled:
@@ -172,7 +179,15 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                     if out is None:
                         started = time.perf_counter()
                         selected = None
-                        if local_enabled:
+                        backend = os.getenv("RETRIEVAL_RERANK_BACKEND") or DEFAULT_RERANK_BACKEND
+                        if backend == "hybrid":  # 리랭크 없이 Hybrid 순서대로 칸 채움
+                            selected = pool[:general_slots]
+                            rerank_debug["backend"] = "hybrid"
+                        elif backend == "cascade":  # BGE(로컬, 토큰 0)로 후보를 N개로 줄인 뒤 API 리랭크가 고름 → 리랭크 입력 토큰 절감
+                            short, local_error = rerank_local(question, pool, int(os.getenv("RETRIEVAL_CASCADE_N", "8")))
+                            rerank_debug["backend"] = "cascade"
+                            selected, rerank_usage, reason = rerank(question, short or pool, general_slots)
+                        elif local_enabled and backend != "api":
                             selected, local_error = rerank_local(question, pool, general_slots)
                             rerank_debug["backend"] = "local"
                             if local_error:
@@ -180,7 +195,7 @@ def answer_question(question: str, mode: str = "hybrid", with_hits: bool = False
                                 pool = rerank_pool(candidates, row, api_pool_size())
                                 rerank_debug["api_fallback_ids"] = [hit["chunk_id"] for hit in pool]
                         if selected is None:
-                            selected, rerank_usage, reason = rerank(question, pool)
+                            selected, rerank_usage, reason = rerank(question, pool, general_slots)
                             if local_enabled:
                                 rerank_debug["backend"] = "api_fallback"
                         else:

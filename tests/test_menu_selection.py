@@ -101,7 +101,7 @@ class MenuSelectionTests(unittest.TestCase):
                   answer_settings=lambda:[False,True], table_slots=lambda:'1', rerank_setting=lambda:'1', rewrite_setting=lambda:'0',
                   lookup=lambda q: None, api_pool_size=lambda: 20, DEFAULT_EVIDENCE_LINKS=None,
                   rerank_local=lambda *a: (None, 'off'),
-                  POOL_SIZE=20, GENERAL_SLOTS=4, GEN_MODEL='offline', RERANK_MODEL='offline',
+                  POOL_SIZE=20, GENERAL_SLOTS=4, DEFAULT_GENERAL_SLOTS='4', DEFAULT_RERANK_BACKEND='api', long_question=lambda q: False, GEN_MODEL='offline', RERANK_MODEL='offline',
                   SYSTEM='', cache_settings=lambda:[], rerank_system_prompt=lambda pool:'',
                   cache=types.SimpleNamespace(key=lambda *a:'offline',get=lambda k:None,put=lambda *a:None),
                   retrieve=lambda *a,**kw:{'candidates':f['pool'],'status':'retrieved','target_models':f['models']},

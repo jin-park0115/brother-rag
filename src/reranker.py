@@ -67,16 +67,18 @@ def _candidate(hit, with_outside=False):
     return item
 
 
-def rerank(question, candidates):
-    """Return (chosen hits, actual usage, fallback reason)."""
+def rerank(question, candidates, slots=GENERAL_SLOTS):
+    """Return (chosen hits, actual usage, fallback reason). slots = 고를 일반 근거 수 (기본 4)."""
     with_outside = any(hit.get("outside_target") for hit in candidates)
     try:
         client, _ = _client("openai")
+        effort = os.getenv("RETRIEVAL_RERANK_REASONING")  # none/low/medium/high — 순서만 고르는 일이라 추론 토큰을 줄일 때
         response = client.with_options(timeout=TIMEOUT_S).chat.completions.create(
             model=MODEL,
+            **({"reasoning_effort": effort} if effort else {}),
             response_format={"type": "json_object"},
             messages=[
-                {"role": "system", "content": system_prompt(candidates)},
+                {"role": "system", "content": system_prompt(candidates).replace("청크 ID 4개", f"청크 ID {slots}개")},
                 {"role": "user", "content": json.dumps({
                     "question": question,
                     "candidates": [_candidate(hit, with_outside) for hit in candidates],
@@ -104,13 +106,13 @@ def rerank(question, candidates):
     selected_ids = dict.fromkeys(
         cid for cid in ids if isinstance(cid, str) and cid in by_id
     )
-    if not selected_ids or len(by_id) < GENERAL_SLOTS:
+    if not selected_ids or len(by_id) < slots:
         return None, tokens, "invalid_chunk_ids"
 
-    if len(ids) != GENERAL_SLOTS or len(selected_ids) != GENERAL_SLOTS:
+    if len(ids) != slots or len(selected_ids) != slots:
         LOGGER.info("Re-ranking returned %d usable IDs from %d entries", len(selected_ids), len(ids))
     for cid in by_id:
-        if len(selected_ids) >= GENERAL_SLOTS:
+        if len(selected_ids) >= slots:
             break
         selected_ids.setdefault(cid, None)
-    return [by_id[cid] for cid in list(selected_ids)[:GENERAL_SLOTS]], tokens, None
+    return [by_id[cid] for cid in list(selected_ids)[:slots]], tokens, None
