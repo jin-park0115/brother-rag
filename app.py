@@ -60,7 +60,9 @@ if submitted and question.strip():
     apply(env)
     t0 = time.perf_counter()
     try:
-        out = answer_question(question, mode=mode, with_hits=True)
+        # 실행 중임을 보이게 (FINAL 제출판은 리랭크·보완 검색까지 해서 보통 5~30초)
+        with st.spinner(f"검색하고 답변을 만드는 중이에요… ({preset.split(' ')[0]} · 보통 5~30초)"):
+            out = answer_question(question, mode=mode, with_hits=True)
     except Exception as e:  # 인덱스 없음·API 키 없음·LLM 오류
         st.error(f"오류: {type(e).__name__} — 인덱스(`python -m src.build_index`)와 `.env`의 OPENAI_API_KEY를 확인하세요.")
         st.stop()
