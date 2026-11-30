@@ -1,5 +1,5 @@
 {
-  "dataset_version": "BROTHER10-PUBLIC-v2",
+  "dataset_version": "BROTHER10-PUBLIC-v3",
   "documents": [
     {
       "document_id": "MAN-INKJET-CVT830",
@@ -76,6 +76,44 @@
       "pdf_created_at": "2023-07-12T18:16:43+09:00",
       "collected_at": "2026-11-23T19:00:00+09:00",
       "verified_by": "A (page count·bytes·SHA-256 = 공지 Day-2 값과 일치, 2026-11-23)"
+    },
+    {
+      "document_id": "BRO-INKJET-T830",
+      "file": "data/raw/BRO-INKJET-T830.pdf",
+      "pages": 8,
+      "bytes": 1783078,
+      "url": null,
+      "source": "RAG League Portal 배포 (BROTHER10-PUBLIC-v3, Day-5 공지 11/27). 공개 다운로드 URL 미기재 — 재배포 대신 이 해시로 동일 파일 확인",
+      "sha256": "9e91abc9a92ca6fa0e7ff5178b2228d5fa931732b4cde043a616051524f7adad",
+      "products": [
+        "DCP-T730DW",
+        "DCP-T830DW",
+        "MFC-T930DW"
+      ],
+      "version": "제품 브로슈어 (한국어)",
+      "pdf_created_at": "2024-12-10T16:25:14+09:00",
+      "collected_at": "2026-11-27T11:33:20+09:00",
+      "verified_by": "C (page count·bytes·SHA-256 계산 2026-11-30; A day5-brochure-page-map: SHA256 공지와 일치)"
+    },
+    {
+      "document_id": "BRO-LASER-L2805",
+      "file": "data/raw/BRO-LASER-L2805.pdf",
+      "pages": 6,
+      "bytes": 783912,
+      "url": null,
+      "source": "RAG League Portal 배포 (BROTHER10-PUBLIC-v3, Day-5 공지 11/27). 공개 다운로드 URL 미기재 — 재배포 대신 이 해시로 동일 파일 확인",
+      "sha256": "74f6a2f8f628ae346593f52b6d330a0cba95e2f8f9f4edc53d5f2c27e9988949",
+      "products": [
+        "HL-L2464DW",
+        "DCP-L2605DW",
+        "DCP-L2640DW",
+        "MFC-L2805DW",
+        "MFC-L2885DW"
+      ],
+      "version": "제품 브로슈어 (한국어)",
+      "pdf_created_at": "2023-12-11T15:32:25+09:00",
+      "collected_at": "2026-11-27T11:33:20+09:00",
+      "verified_by": "C (page count·bytes·SHA-256 계산 2026-11-30; A day5-brochure-page-map: SHA256 공지와 일치)"
     }
   ]
 }
