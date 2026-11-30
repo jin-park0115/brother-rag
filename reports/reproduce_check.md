@@ -6,6 +6,7 @@
 |---|---|---|---|---|---|---|
 | 11/30 09:20 | C 박진 | B 정다라 `final-accuracy-expanded` | `25ae371` | 박진 노트북, 9차 청크 2,504개·`chroma_9th_v6`, `ANSWER_CACHE=0`, `.venv`(requirements.txt) | `/health` → 모의 150문항 × 2회(`compare_runs.py`) → 9차 공식 30문항 × 2회 | `/health` ok · 오류·시간 초과 0 · Answer 81.3 / Evidence 86.0 / base 82.7 · 함정 14/14 · P95 12.2초 · 공식 30문항 거절 4(27~30) |
 | 11/30 09:30 | C 박진 | B 정다라 `final-accuracy-expanded` 테스트 | `25ae371` | 위와 같음 | `python tests/test_*.py`, `python -m unittest tests.test_expanded_accuracy tests.test_final_accuracy` | 기존 9개 통과, 새 테스트 8개 통과. `test_model_extraction`·`test_retrieval`·`test_sibling_pool`·`test_table_row_slots` 4개는 `db74a3f` 이전부터 실패(경로·픽스처 문제) |
+| 11/30 11:01 | C 박진 | B 정다라 `final-accuracy-optimization` | `83f3e0c` | 박진 노트북, 같은 청크·색인, `ANSWER_CACHE=0` | 모의 150문항 × 2회 → 9차 공식 30문항 × 2회 → FINAL 서버로 사용 | 오류·시간 초과 0 · Answer 87.0 / Evidence 86.0 / base 86.7 · 함정 14/14 · 최대 38.4초 |
 | 11/30 오전 | B 정다라 | C 박진 `main`(리랭크 없음 8+1) | `db74a3f` | 정다라 노트북 | 서버 실행·비교 | (정다라 기록 추가) |
 | 11/30 오전 | A 김예주 | B 정다라 `final-accuracy-optimization` | `6518901` | 김예주 노트북 | `/health` → 점검 질문 → 비교 | (김예주 기록 추가) |
 
