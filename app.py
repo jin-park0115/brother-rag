@@ -48,9 +48,14 @@ st.caption(f"생성 `{GEN_MODEL}` · 임베딩 `{EMBED_MODEL}` · 답변 캐시 
 c1, c2 = st.columns([3, 2])
 pick = c1.selectbox("예시 질문 (evaluation/dev_questions.jsonl)", ["직접 입력"] + EXAMPLES)
 preset = c2.radio("검색 방식", list(PRESETS), index=len(PRESETS) - 1)
-question = st.text_input("질문", value="" if pick == "직접 입력" else pick)
+# 폼으로 묶어야 입력 직후(Enter 없이) 버튼을 눌러도 방금 쓴 질문이 그대로 넘어간다
+with st.form("ask"):
+    question = st.text_input("질문", value="" if pick == "직접 입력" else pick)
+    submitted = st.form_submit_button("질문하기", type="primary")
 
-if st.button("질문하기", type="primary", disabled=not question.strip()):
+if submitted and not question.strip():
+    st.warning("질문을 입력하세요.")
+if submitted and question.strip():
     mode, env = PRESETS[preset]
     apply(env)
     t0 = time.perf_counter()
