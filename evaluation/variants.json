@@ -212,5 +212,62 @@
 
                                    },
                            "port":  8227
-                       }
+                       },
+    "CX_default":  {
+                       "env":  {
+
+                               },
+                       "port":  8230
+                   },
+    "CX_11_procedure":  {
+                            "env":  {
+
+                                    },
+                            "port":  8231
+                        },
+    "D_Claude_6518901":  {
+                             "env":  {
+
+                                     },
+                             "port":  8240
+                         },
+    "D_Codex_default":  {
+                            "env":  {
+
+                                    },
+                            "port":  8241
+                        },
+    "D_Codex_11":  {
+                       "env":  {
+
+                               },
+                       "port":  8242
+                   },
+    "D_Jin_db74a3f":  {
+                          "env":  {
+
+                                  },
+                          "port":  8243
+                      },
+    "E_current":  {
+                      "env":  {
+
+                              },
+                      "port":  8250
+                  },
+    "E_rules12":  {
+                      "env":  {
+                                  "ANSWER_TABLE_ROW_RULE":  "1",
+                                  "ANSWER_CONSEQUENCE_RULE":  "1"
+                              },
+                      "port":  8251
+                  },
+    "E_all7":  {
+                   "env":  {
+                               "ANSWER_TABLE_ROW_RULE":  "1",
+                               "ANSWER_CONSEQUENCE_RULE":  "1",
+                               "ANSWER_YEJU_RULES":  "1"
+                           },
+                   "port":  8252
+               }
 }

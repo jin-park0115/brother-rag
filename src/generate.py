@@ -106,6 +106,23 @@ COMPLETE_RULE = """13. 완결성: 메뉴 경로는 첫 버튼(메뉴/설정/(팩
 if os.getenv("ANSWER_COMPLETE_RULE", "1") == "1":
     SYSTEM = SYSTEM.replace("\n7. 거부 판단", "\n" + COMPLETE_RULE + "\n7. 거부 판단", 1)
 
+# FINAL 기본값(11/30): ① 표 행 일치 ② 주의사항 결과 — Day100+공식240 2회 비교 1위. 끄기: 각 변수=0
+TABLE_ROW_RULE = """15. 표 값: 사양표·브로셔 표에서 값을 고를 때는 질문이 묻는 항목명과 같은 행(예: '메모리 용량'과 '메모리 전송'은 다른 행)의 값만 쓴다. 비슷한 단어가 들어간 다른 행의 값으로 대신하지 않는다."""
+CONSEQUENCE_RULE = """16. 주의사항: 절차의 확인·주의 문장에 '그렇지 않으면 …'처럼 지키지 않았을 때의 결과가 근거에 있으면 그 결과까지 함께 쓴다."""
+if os.getenv("ANSWER_TABLE_ROW_RULE", "1") == "1":
+    SYSTEM = SYSTEM.replace("\n7. 거부 판단", "\n" + TABLE_ROW_RULE + "\n7. 거부 판단", 1)
+if os.getenv("ANSWER_CONSEQUENCE_RULE", "1") == "1":
+    SYSTEM = SYSTEM.replace("\n7. 거부 판단", "\n" + CONSEQUENCE_RULE + "\n7. 거부 판단", 1)
+
+# 실험(기본 끔): 예주님 제안 5개 (공식 240 A 오답 17개 분석)
+YEJU_RULES = """17. 묻지 않은 상충 수치나 '설명서 안에서 기재가 다르다'는 표현은 질문이 그 차이를 직접 물을 때만 쓴다.
+18. 소모품·부품을 답할 때는 근거에 있는 모델명(제품 코드)까지 쓴다.
+19. 적용(관련) 모델 목록을 쓸 때는 근거에 있는 모델을 하나도 빼지 않고 전부 나열한다.
+20. 미지원이라고 답할 때는 근거에 있는 대안(다른 방법·다른 메뉴·다른 급지 위치)도 함께 쓴다.
+21. '근거에 없다/기재되어 있지 않다'고 쓰기 전에 [근거] 전체를 처음부터 다시 확인한다. 메뉴 경로·절차·수치가 어느 근거에든 있으면 반드시 그것으로 답한다."""
+if os.getenv("ANSWER_YEJU_RULES", "0") == "1":
+    SYSTEM = SYSTEM.replace("\n7. 거부 판단", "\n" + YEJU_RULES + "\n7. 거부 판단", 1)
+
 if os.getenv("ANSWER_PROMPT") == "short":
     SYSTEM = SYSTEM_SHORT
 elif os.getenv("ANSWER_PROMPT") == "medium":
